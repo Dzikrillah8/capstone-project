@@ -6,7 +6,7 @@ Layanan ini menyediakan dua fitur:
 1. **Deteksi anomali** – menandai transaksi janggal sebagai "data perlu diperiksa".
 2. **Ringkasan naratif** – menyusun kalimat ringkasan penjualan dengan Gemini.
 
-> Status: **v0.2**. Endpoint deteksi anomali masih memakai aturan sederhana (dummy) agar tim Full-Stack bisa integrasi lebih dulu. Akan diganti model ML terpilih dari eksperimen di `notebooks/`.
+> Status: **v0.3**. Model deteksi anomali (Random Forest) sudah dilatih di `notebooks/anomaly_detection.ipynb` dan dipakai endpoint `/detect-anomaly` lewat `models/anomaly_model.pkl`. Bila file model belum ada, API memakai aturan sederhana sebagai cadangan; statusnya terlihat di `GET /health`.
 
 ---
 
@@ -31,7 +31,7 @@ Hasil penandaan model digabung dengan penanda validasi DS, lalu ditampilkan seba
 
 ## 2. Sumber data
 
-Data **sintetis** buatan tim Data Science (pemilik UMKM tidak memberikan data asli; tidak ada data pelanggan).
+Data **sintetis** buatan tim Data Science. Pemilik UMKM tidak memberikan data transaksi asli, dan dataset tidak memuat data pelanggan.
 
 | File | Isi |
 |---|---|
@@ -40,71 +40,16 @@ Data **sintetis** buatan tim Data Science (pemilik UMKM tidak memberikan data as
 
 Kolom utama: `tanggal` (`YYYY-MM-DD HH:MM:SS`), `invoice`, `produk`, `harga`, `qty`, `total`, `metode_bayar`.
 
-Sebaran label: `normal` 4.881 baris, tiap jenis anomali 64 baris (±7% anomali).
+Sebaran label di seluruh dataset: `normal` 4.881 baris dan tiap jenis anomali 64 baris (6 jenis, ±7%). Setelah difilter ke kelas milik AE, tersisa **5.073 baris dengan 192 anomali (±3,8%)**.
 
 ---
 
-## 3. Preprocessing
+## 3. Preprocessing & feature engineering
 
 1. **Filter** ke 4 kelas milik AE: `normal`, `harga_beda_menu`, `qty_tidak_wajar`, `duplikat_mirip` → 5.073 baris.
 2. **Missing value**: hanya ada pada kelas `data_kosong` (milik DS), sehingga ikut terbuang saat filter. Tidak perlu imputasi.
-3. **Tipe data**: `harga`, `qty`, `total` diubah ke integer; `tanggal` ke datetime.
-4. **Feature engineering**:
-
-| Fitur | Cara hitung | Untuk mendeteksi |
-|---|---|---|
-| `selisih_rasio` | \|harga ÷ harga menu − 1\| | `harga_beda_menu` |
-| `qty` | Nilai qty langsung | `qty_tidak_wajar` |
-| `menit_ke_baris_mirip` | Selisih menit ke baris sebelumnya dengan produk, harga, qty, total & metode bayar sama tetapi invoice berbeda (maks. 60) | `duplikat_mirip` |
-| `ada_baris_mirip` | 1 jika `menit_ke_baris_mirip` ≤ 5 | `duplikat_mirip` |
-
-5. **Scaling** dengan `StandardScaler` untuk algoritma berbasis jarak (KNN, SVC).
-
-Fungsi feature engineering yang sama dipakai saat training dan di API, agar tidak terjadi *training–serving skew*.
-
----
-
-## 4. Model & evaluasi
-
-**Jenis masalah:** klasifikasi multiclass dengan data tidak seimbang (*imbalanced*).
-
-**Algoritma yang dibandingkan:**
-
-| Algoritma | Pendekatan | Catatan |
-|---|---|---|
-| K-Nearest Neighbors | Supervised | Perlu scaling |
-| Decision Tree | Supervised | `class_weight="balanced"` |
-| Random Forest | Supervised | `class_weight="balanced"` |
-| SVC | Supervised | Perlu scaling, `class_weight="balanced"` |
-| Gaussian Naive Bayes | Supervised | Baseline |
-| Isolation Forest | Unsupervised | Pembanding tanpa label, karena data nyata UMKM tidak berlabel |
-
-**Metrik:** precision, recall, F1 (biner anomali vs normal) dan F1-macro (per jenis). Accuracy tidak dipakai karena data imbalanced.
-
-**Validasi:** Stratified K-Fold cross-validation (5 fold).
-
-
-### Hasil perbandingan
-
-> TODO: isi dari hasil notebook.
-
-| Algoritma | Precision | Recall | F1 | F1-macro |
-|---|---|---|---|---|
-| KNN | | | | |
-| Decision Tree | | | | |
-| Random Forest | | | | |
-| SVC | | | | |
-| Gaussian NB | | | | |
-| Isolation Forest | | | | – |
-
-### Model terpilih & alasan
-
-> TODO: tulis model terpilih dan alasannya (F1, kestabilan, kemampuan memprediksi jenis anomali, feature importance).
-
----
-## 5. Preprocessing & feature engineering
-
-Kolom mentah (`produk`, `harga`, `qty`) belum cukup untuk mendeteksi anomali, karena pola janggalnya baru terlihat bila dibandingkan dengan harga menu atau dengan baris lain. Karena itu dibuat 4 fitur turunan, masing-masing untuk satu jenis anomali:
+3. **Tipe data**: `harga`, `qty`, `total` diubah ke integer (sebelumnya terbaca float karena NaN di baris `data_kosong`); `tanggal` ke datetime.
+4. **Feature engineering**: kolom mentah belum cukup untuk mendeteksi anomali, karena pola janggalnya baru terlihat bila dibandingkan dengan harga menu atau dengan baris lain. Karena itu dibuat 4 fitur turunan:
 
 | Fitur | Cara hitung | Untuk mendeteksi |
 |---|---|---|
@@ -115,16 +60,136 @@ Kolom mentah (`produk`, `harga`, `qty`) belum cukup untuk mendeteksi anomali, ka
 
 **Alasan pemilihan fitur:**
 - **`selisih_rasio`**: harga normal tiap menu berbeda, sehingga harga mentah tidak bisa dibandingkan langsung. Dengan membandingkannya ke `menu_master`, semua menu memiliki skala yang sama (0 = sesuai menu). Nilai absolut dipakai karena harga anomali bisa lebih murah maupun lebih mahal.
-- **`qty`**: qty normal berkisar 1–5, sedangkan qty tidak wajar jauh di atasnya, sehingga cukup dipakai langsung tanpa transformasi.
+- **`qty`**: qty normal berkisar 1–5, sedangkan qty tidak wajar jauh di atasnya, sehingga cukup dipakai langsung.
 - **`menit_ke_baris_mirip`**: duplikat mirip terlihat normal bila dilihat per baris; anomalinya baru tampak bila dibandingkan dengan baris lain. Fitur ini meringkas hubungan antarbaris menjadi satu angka. Nilai dibatasi 60 menit agar baris tanpa kembaran tidak bernilai ekstrem.
-- **`ada_baris_mirip`**: versi biner dari fitur sebelumnya, memberi sinyal tegas bagi model yang kurang baik membaca batas dari nilai kontinu.
+- **`ada_baris_mirip`**: versi biner dari fitur sebelumnya.
 
-**Kolom yang tidak dipakai:** `invoice` dan `row_id` hanya ID; `produk` dan `metode_bayar` sudah terwakili lewat `selisih_rasio` dan kunci pencarian duplikat; `total` sudah sebanding dengan harga × qty.
+**Kolom yang tidak dipakai:** `invoice` dan `row_id` hanya ID; `produk` dan `metode_bayar` sudah terwakili lewat `selisih_rasio` dan kunci pencarian duplikat; `total` sebanding dengan harga × qty. Karena semua fitur numerik dan label target dapat diterima langsung oleh scikit-learn, tidak diperlukan encoding.
 
+5. **Scaling** dengan `StandardScaler`, hanya untuk KNN (berbasis jarak), di dalam `make_pipeline` agar scaling hanya dipelajari dari data latih.
+
+Feature engineering ditulis satu kali di `app/features.py` (fungsi `build_features`) dan dipakai bersama oleh notebook training, notebook evaluasi, dan API, agar tidak terjadi *training–serving skew*.
 
 ---
 
-## 5. Ringkasan naratif (Gemini)
+## 4. Model & evaluasi
+
+**Jenis masalah:** klasifikasi multiclass (4 kelas) dengan data tidak seimbang.
+
+**Pembagian data:** 70% train dan 30% test, `stratify` berdasarkan `jenis_anomali`, `random_state=42` (±19 baris uji per jenis anomali). Validation set terpisah tidak dibuat; fungsinya digantikan **Stratified 5-Fold Cross-Validation yang dijalankan hanya di data train**, sehingga data test tidak ikut dilihat saat memilih model dan hanya dipakai untuk penilaian akhir.
+
+**Metrik:** precision, recall, F1 (biner: anomali vs normal) dan F1-macro (rata-rata F1 per kelas). Accuracy tidak dipakai karena data tidak seimbang: model yang selalu menebak `normal` pun mendapat accuracy ±96%.
+
+**Model yang dibandingkan:**
+
+| Model | Cara kerja | Setelan |
+|---|---|---|
+| Random Forest | *Ensemble* 200 decision tree dengan sampel & subset fitur acak, hasil ditentukan voting | `n_estimators=200`, `class_weight="balanced"` |
+| K-Nearest Neighbors | Label mayoritas dari 5 transaksi paling mirip di data latih | `n_neighbors=5`, `StandardScaler` |
+
+### Hasil perbandingan
+
+| Model | Precision | Recall | F1 | F1-macro | CV F1 (5-fold, data train) | CV F1-macro |
+|---|---|---|---|---|---|---|
+| **Random Forest** | 0,950 | 1,000 | 0,974 | 0,981 | 0,978 ± 0,013 | 0,985 |
+| KNN | 0,950 | 1,000 | 0,974 | 0,981 | 0,982 ± 0,016 | 0,987 |
+
+**Confusion matrix (test set, sama untuk kedua model):**
+
+| Aktual \ Prediksi | normal | harga_beda_menu | qty_tidak_wajar | duplikat_mirip |
+|---|---|---|---|---|
+| normal | 1.462 | 0 | 0 | 3 |
+| harga_beda_menu | 0 | 19 | 0 | 0 |
+| qty_tidak_wajar | 0 | 0 | 19 | 0 |
+| duplikat_mirip | 0 | 0 | 0 | 19 |
+
+Semua anomali tertangkap (recall 1,000). Satu-satunya kesalahan adalah 3 transaksi normal yang ditebak `duplikat_mirip` (lihat bagian Keterbatasan).
+
+**Learning curve (F1-macro validasi, CV di data train):**
+
+| Jumlah data latih | Random Forest | KNN |
+|---|---|---|
+| 284 | 0,976 ± 0,016 | 0,879 ± 0,068 |
+| 649 | 0,976 ± 0,016 | 0,969 ± 0,027 |
+| 1.014 | 0,980 ± 0,016 | 0,980 ± 0,016 |
+| 2.840 | 0,987 ± 0,011 | 0,987 ± 0,011 |
+
+Garis train dan validasi kedua model berdekatan, sehingga tidak ada tanda *overfitting*. Random Forest sudah stabil sejak data latih sedikit, sedangkan KNN baru stabil setelah ±1.000 baris.
+
+### Model terpilih: Random Forest
+
+Kedua model setara secara statistik: hasil di test set identik, dan selisih CV F1 (0,004) lebih kecil dari simpangan bakunya (±0,013–0,016). Random Forest dipilih karena pertimbangan praktis:
+
+1. **Dapat dijelaskan** lewat *feature importance*: `qty` 0,33, `selisih_rasio` 0,33, `menit_ke_baris_mirip` 0,20, `ada_baris_mirip` 0,13.
+2. **Tidak bergantung pada scaling**, sehingga lebih sederhana disajikan lewat API.
+3. **Prediksi lebih efisien.** KNN harus menyimpan seluruh data latih dan membandingkan setiap transaksi baru dengan semuanya.
+4. **Tidak sensitif terhadap pilihan `k`.**
+5. **Lebih stabil saat data sedikit**, sesuai learning curve. Ini relevan untuk UMKM yang datanya masih terbatas.
+
+Model disimpan di `models/anomaly_model.pkl` beserta urutan fiturnya.
+
+### Eksperimen awal: 6 model
+
+Sebelum memilih dua model di atas, dicoba 6 algoritma dengan fitur dan metrik yang sama (CV pada eksperimen ini masih dijalankan di seluruh data):
+
+| Model | Pendekatan | Precision | Recall | F1 | F1-macro |
+|---|---|---|---|---|---|
+| Decision Tree | Supervised | 0,966 | 1,000 | 0,983 | 0,987 |
+| KNN | Supervised | 0,950 | 1,000 | 0,974 | 0,981 |
+| Random Forest | Supervised | 0,950 | 1,000 | 0,974 | 0,981 |
+| SVC | Supervised | 0,919 | 1,000 | 0,958 | 0,971 |
+| Isolation Forest | Unsupervised | 0,542 | 0,684 | 0,605 | – |
+| Gaussian NB | Supervised | 0,039 | 1,000 | 0,075 | 0,495 |
+
+Model supervised berbasis pohon dan jarak memberi hasil setara. Isolation Forest (tanpa label) jauh tertinggal dan tidak dapat menebak jenis anomali. Gaussian NB gagal karena mengasumsikan fitur berdistribusi normal, sedangkan fitur kami sebagian besar bernilai 0 dengan sedikit nilai ekstrem.
+
+---
+
+## 5. Penanganan data tidak seimbang
+
+Anomali milik AE hanya ±3,8% dari data. Penanganan yang dilakukan:
+- `class_weight="balanced"` pada Random Forest, agar kesalahan pada kelas anomali yang jarang diberi bobot lebih besar.
+- `stratify` saat split dan Stratified K-Fold saat CV, agar proporsi tiap kelas sama di setiap bagian data.
+- Metrik F1 dan F1-macro, bukan accuracy.
+
+Teknik *oversampling* seperti SMOTE tidak dipakai karena recall sudah 1,000 tanpanya.
+
+---
+
+## 6. Peningkatan kinerja model
+
+Semua angka di bawah memakai Random Forest kecuali disebutkan lain, dengan CV 5-fold di data train dan F1-macro di test set.
+
+**Feature engineering (pengaruh terbesar):**
+
+| Fitur yang dipakai | CV F1-macro | F1-macro test |
+|---|---|---|
+| Kolom mentah (`harga`, `qty`, `total`) | 0,552 | 0,545 |
+| 4 fitur tanpa `selisih_rasio` | 0,622 | 0,611 |
+| 4 fitur tanpa `menit_ke_baris_mirip` | 0,976 | 0,971 |
+| 4 fitur tanpa `ada_baris_mirip` | 0,985 | 0,981 |
+| **4 fitur lengkap** | **0,985** | **0,981** |
+
+Feature engineering menaikkan F1-macro dari ±0,55 ke ±0,98. `selisih_rasio` adalah fitur terpenting, sedangkan `ada_baris_mirip` tidak menambah informasi karena sudah tercakup di `menit_ke_baris_mirip`.
+
+**Penyetelan hyperparameter (GridSearchCV):**
+
+| Model | Setelan | CV F1-macro | F1-macro test |
+|---|---|---|---|
+| Random Forest | Default (`n_estimators=200`) | 0,985 | 0,981 |
+| Random Forest | Terbaik: `n_estimators=400`, `max_depth=None`, `min_samples_leaf=1` | 0,987 | 0,981 |
+| KNN | Default (`n_neighbors=5`) | 0,987 | 0,981 |
+| KNN | Terbaik: `n_neighbors=1`, `weights=uniform` | 0,990 | 0,987 |
+
+Kenaikannya kecil (0,002–0,003) dan masih dalam rentang simpangan baku, karena sisa kesalahan memang tidak dapat dibedakan oleh model apa pun. `n_neighbors=1` rawan *overfitting*, sehingga setelan default tetap dipakai.
+
+**`class_weight`:** tanpa `class_weight` CV F1-macro 0,990 dan test 0,987; dengan `balanced` 0,985 dan 0,981. Selisihnya dalam rentang simpangan baku. `balanced` tetap dipakai untuk berjaga-jaga bila data nyata lebih tidak seimbang.
+
+**Scaler untuk KNN:** `StandardScaler` dan `MinMaxScaler` memberi hasil identik (F1 test 0,974, CV 0,982); `RobustScaler` sedikit lebih rendah (0,966, CV 0,974).
+
+---
+
+## 7. Ringkasan naratif (Gemini)
 
 Dashboard menampilkan 2–3 kalimat ringkasan penjualan yang mudah dipahami pemilik.
 
@@ -153,20 +218,21 @@ Data perlu diperiksa: ...
 
 ---
 
-## 6. Library
+## 8. Library
 
 | Library | Kegunaan |
 |---|---|
 | pandas, numpy | Pengolahan data |
-| scikit-learn | Model & evaluasi |
-| joblib | Menyimpan model (`models/*.pkl`) |
+| scikit-learn | Model, evaluasi, cross-validation |
+| matplotlib, seaborn | Visualisasi (confusion matrix, learning curve) |
+| joblib | Menyimpan model (`models/anomaly_model.pkl`) |
 | FastAPI, uvicorn, pydantic | REST API |
 | google-genai | Gemini API untuk ringkasan naratif |
 | python-dotenv | Membaca API key dari `.env` |
 
 ---
 
-## 7. API
+## 9. API
 
 Base URL lokal: `http://127.0.0.1:8000` · Dokumentasi interaktif: `/docs`
 
@@ -211,6 +277,8 @@ Response:
 ```
 
 `jenis_anomali`: `harga_beda_menu`, `qty_tidak_wajar`, `duplikat_mirip`, atau `null`.
+
+`score`: peluang transaksi bukan normal menurut model (0–1), yaitu 1 − peluang kelas `normal` dari Random Forest. Format `tanggal` yang salah dikembalikan sebagai `400`.
 
 ### `POST /summary`
 
@@ -276,7 +344,7 @@ async function getSummary(rekap) {
 
 ---
 
-## 8. Environment variable
+## 10. Environment variable
 
 Salin `.env.example` menjadi `.env`. File `.env` tidak ikut di-commit (sudah ada di `.gitignore`).
 
@@ -287,52 +355,86 @@ Salin `.env.example` menjadi `.env`. File `.env` tidak ikut di-commit (sudah ada
 
 ---
 
-## 9. Cara menjalankan
+## 11. Cara menjalankan (Windows)
 
-```bash
-cd ai-service
-python -m venv venv
-venv\Scripts\activate           # Mac/Linux: source venv/bin/activate
+Semua perintah dijalankan dari folder `ai-service`.
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-copy .env.example .env          # Mac/Linux: cp .env.example .env, lalu isi GEMINI_API_KEY
+pip install scikit-learn joblib seaborn matplotlib ipykernel
+copy .env.example .env          # lalu isi GEMINI_API_KEY
 uvicorn app.main:app --reload
 ```
 
-Buka http://127.0.0.1:8000/docs untuk mencoba endpoint.
+Bila muncul error *execution policy*, jalankan sekali: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`. Setelah aktif, prompt terminal diawali `(.venv)`.
+
+Buka http://127.0.0.1:8000/docs untuk mencoba endpoint lewat Swagger UI.
+
+**Notebook:** buka `notebooks/anomaly_detection.ipynb` di VS Code, pilih kernel `ai-service/.venv`, lalu Run All. Model tersimpan di `models/anomaly_model.pkl`.
+
+> `.venv` dan `.env` tidak ikut di-commit (sudah ada di `.gitignore`). Setiap anggota tim membuat `.venv` sendiri.
 
 ---
 
-## 8. Struktur folder
+## 12. Pengujian API
+
+Endpoint diuji lewat `/docs` (Swagger UI) atau Postman. Isi kolom **Hasil** setelah pengujian.
+
+| No | Endpoint | Skenario | Hasil yang diharapkan | Hasil |
+|---|---|---|---|---|
+| 1 | `GET /health` | Service berjalan | `200`, `{"status": "ok", "model": "random_forest"}` | |
+| 2 | `/detect-anomaly` | Data normal sesuai format | `200`, `is_anomaly: false` | |
+| 3 | `/detect-anomaly` | Harga tidak sesuai menu | `200`, `jenis_anomali: harga_beda_menu` | |
+| 4 | `/detect-anomaly` | Qty 40 | `200`, `jenis_anomali: qty_tidak_wajar` | |
+| 5 | `/detect-anomaly` | Dua baris sama, invoice beda, selisih 2 menit | Baris kedua `duplikat_mirip` | |
+| 6 | `/detect-anomaly` | Kolom `qty` tidak dikirim | `400` | |
+| 7 | `/detect-anomaly` | `transactions` kosong (`[]`) | `400` | |
+| 8 | `/detect-anomaly` | Format tanggal salah (`01/08/2026`) | `500` / pesan error jelas | |
+| 9 | `/summary` | Data lengkap + API key valid | `200`, kalimat ringkasan, angka sama dengan input | |
+| 10 | `/summary` | API key kosong / salah | `503`, `"Ringkasan sedang tidak tersedia"` | |
+| 11 | `/summary` | Field `total_pendapatan` tidak dikirim | `400` | |
+
+---
+
+## 13. Struktur folder
 
 ```
 ai-service/
 ├── app/
 │   ├── main.py      # endpoint FastAPI
 │   ├── schemas.py   # format request/response (kontrak API)
-│   ├── model.py     # deteksi anomali
+│   ├── features.py  # preprocessing & 4 fitur (dipakai notebook dan API)
+│   ├── model.py     # load model .pkl & prediksi
 │   └── summary.py   # ringkasan Gemini
 ├── data/            # dataset sintetis & menu resmi
-├── models/          # model terlatih (.pkl)
-├── notebooks/       # eksperimen & perbandingan model
+├── models/          # anomaly_model.pkl (Random Forest + urutan fitur)
+├── notebooks/       # anomaly_detection.ipynb (training & perbandingan), evaluasi_data_uji.ipynb
 ├── requirements.txt
 └── .env.example
 ```
 
 ---
 
-## 9. Keterbatasan
+## 14. Keterbatasan
 
-- Model dilatih pada data sintetis; pola penjualan adalah asumsi tim DS dan perlu diuji ulang bila ada data nyata.
-- `duplikat_mirip` sulit dibedakan dari pesanan sah yang kebetulan identik dalam waktu berdekatan, sehingga masih ada sedikit salah tandai (*false positive*).
-- Model hanya mengenali jenis anomali yang ada di data latih.
+- **Data sintetis.** Anomali disisipkan tim DS dengan pola tertentu, sehingga skor tinggi belum menjamin performa yang sama pada data nyata.
+- **Proporsi anomali.** Skor dihitung dengan proporsi anomali ±3,8%. Di data nyata anomali kemungkinan lebih jarang, sehingga precision bisa lebih rendah walau modelnya sama (contoh kasar: pada proporsi 0,5%, precision ±0,72).
+- **False positive `duplikat_mirip`.** Transaksi sah yang kebetulan identik dengan transaksi lain dalam ≤ 5 menit tidak dapat dibedakan dari input ganda. Duplikat di data sintetis punya selisih waktu yang selalu bulat dan nomor invoice yang meloncat; pola ini sengaja **tidak** dipakai sebagai fitur karena tidak terjadi di POS nyata dan hanya akan membuat model menghafal cara data dibuat.
+- **`harga_beda_menu` di jalur POS.** Harga di KasirQ diambil otomatis dari menu, sehingga perbedaan harga lebih mungkin berarti diskon atau menu yang belum diperbarui, bukan salah ketik. Fitur ini paling berguna untuk data yang diinput manual lewat template.
+- **Jenis anomali terbatas.** Model hanya mengenali tiga jenis anomali yang ada di data latih.
 
 ---
 
 ## TODO
 
 - [x] Format data & daftar menu dari tim DS
-- [ ] Eksperimen & perbandingan model di notebook
-- [ ] Isi tabel hasil & alasan pemilihan model
-- [ ] Ganti logika dummy di `app/model.py` dengan model terpilih
+- [x] Eksperimen & perbandingan model di notebook
+- [x] Isi tabel hasil & alasan pemilihan model
+- [x] Sambungkan `app/model.py` ke `models/anomaly_model.pkl`
+- [ ] Commit `models/anomaly_model.pkl` versi final
 - [ ] Uji `/summary` dengan API key Gemini
+- [ ] Isi tabel pengujian API (bagian 12)
 - [ ] Deploy (Render / Railway / Hugging Face Spaces)
+- [ ] Uji model pada data uji tambahan dari tim DS (bila tersedia)
