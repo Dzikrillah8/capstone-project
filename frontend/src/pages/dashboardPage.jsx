@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import Sidebar from '../components/Sidebar';
+import TopNavbar from '../components/TopNavbar';
 
 const INITIAL_UPLOADS = [
   {
@@ -97,44 +98,11 @@ export default function DashboardPage() {
   return (
     <div className="bg-[#f8f9ff] text-[#0b1c30] min-h-screen flex">
       {/* Sidebar dengan Label Teks */}
+      <TopNavbar title="Dashboard" />
       <Sidebar onOpenGuide={() => setIsGuideOpen(true)} />
 
-      {/* Main Viewport (pl-60 menyesuaikan lebar sidebar 240px) */}
-      <div className="pl-60 flex-1 flex flex-col min-w-0">
-        {/* Top Utility Header */}
-        <header className="sticky top-0 z-40 h-14 bg-[#f8f9ff]/90 backdrop-blur-md border-b border-slate-200/80 px-6 flex items-center justify-between">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="text-sm text-[#f97316] font-extrabold tracking-tight">
-              Sun Orange Caravan
-            </span>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {/* Date Pill */}
-            <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#eff4ff] text-xs text-[#584237] font-mono-num border border-slate-200/70">
-              <span className="material-symbols-outlined text-[15px]">
-                calendar_today
-              </span>
-              <span>Kamis, 24 Okt 2024</span>
-              <span className="text-slate-300">•</span>
-              <span className="text-[#0b1c30] font-bold">15:42 WIB</span>
-            </div>
-            
-            {/* Notification Bell */}
-            <button
-              type="button"
-              title="Notifikasi Baru"
-              className="relative p-2 rounded-xl text-[#584237] hover:bg-[#e5eeff] hover:text-[#0b1c30] transition-colors"
-            >
-              <span className="material-symbols-outlined text-[20px]">
-                notifications
-              </span>
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-orange-500 ring-2 ring-[#f8f9ff]"></span>
-            </button>
-          </div>
-        </header>
-
         {/* Main Workspace Content */}
+        <div className="flex-1 pl-60 pt-14 flex flex-col min-h-screen min-w-0">
         <main className="p-6 max-w-[1600px] w-full mx-auto space-y-5">
           {/* ROW 1: 3 Columns Layout (2 Cols Executive Summary + 1 Col Anomaly Alert) */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">

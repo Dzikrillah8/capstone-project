@@ -1,34 +1,33 @@
 // navigasi (dashboard, dll)
 
-import { NavLink } from 'react-router-dom';
+import { NavLink, useNavigate } from 'react-router-dom';
+
+export default function Sidebar({ onOpenGuide }) {
+  const navigate = useNavigate();
+
+  const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+  const isOwner = storedUser.role?.toLowerCase() === 'owner';
 
 const navItems = [
   { label: 'Dashboard', path: '/dashboard', icon: 'dashboard' },
   { label: 'Unggah Transaksi', path: '/unggah', icon: 'cloud_upload' },
   { label: 'Data Transaksi', path: '/transaksi', icon: 'receipt_long' },
   { label: 'Laporan', path: '/rekapitulasi', icon: 'bar_chart' },
-  { label: 'Pengaturan', path: '/pengaturan', icon: 'tune' },
-];
+  ...(isOwner
+    ? [{ label: 'Pengaturan', path: '/pengaturan', icon: 'tune' }]
+    : []),
+  ];
 
-export default function Sidebar({ onOpenGuide }) {
+  const handleLogout = () => {
+    localStorage.removeItem('accessToken');
+    localStorage.removeItem('user');
+    navigate('/login');
+  };
+  
   return (
-    <aside className="fixed left-0 top-0 h-screen w-60 bg-[#fff8f3] border-r border-orange-200/70 z-50 flex flex-col justify-between py-5 px-3.5 select-none">
+    <aside className="fixed left-0 top-14 h-[calc(100vh-3.5rem)] w-60 bg-[#fff8f3] border-r border-orange-200/70 z-40 flex flex-col justify-between py-5 px-3.5 select-none">
       {/* Top Brand & Navigation */}
       <div className="flex flex-col gap-6">
-        {/* Brand Header */}
-        <div className="flex items-center gap-3 px-2">
-          <div className="relative flex items-center justify-center w-10 h-10 rounded-full bg-orange-100 border border-orange-200 shrink-0">
-            <span className="material-symbols-outlined icon-filled text-[22px] text-[#f97316]">
-              nutrition
-            </span>
-        
-          </div>
-          <div className="min-w-0">
-            <p className="text-sm font-extrabold text-[#9d4300] leading-tight truncate">
-              Sun Orange
-            </p>
-          </div>
-        </div>
 
         {/* Navigation Links */}
         <nav className="flex flex-col gap-1.5">
@@ -66,21 +65,15 @@ export default function Sidebar({ onOpenGuide }) {
           <span>Panduan Rekap</span>
         </button>
 
-        <div className="flex items-center gap-2.5 px-2 py-1.5 rounded-xl bg-white/80 border border-orange-200/60">
-          <img
-            src="https://lh3.googleusercontent.com/aida-public/AB6AXuCSgvXwjNDwrdMg9X-79lPAIcMaHS_nA9BPTD42FaypcWbnr-DFUtJLbuboy6SWS3RWtjRjPIOUB7BXqtwWisDYre-ecGF4MDPpMwFrNXF1IJhWmjzY3TJmqDspQXqokIHYhOwVZ6vAJThpF2263sW6WMi2Ai2c-wozIEOHeYsAhuhkdo_USR29bbXHXcgkjplp81KQBWpxah6cFYuCuk9SwwrcUh1-d6pFEJsruXA"
-            alt="Siti Rahmawati"
-            className="w-8 h-8 rounded-full object-cover ring-2 ring-orange-200 shrink-0"
-          />
-          <div className="min-w-0">
-            <p className="text-xs font-bold text-slate-900 truncate">
-              Faren Tresandra
-            </p>
-            <p className="text-[10px] text-slate-500 truncate">
-              Kasir
-            </p>
-          </div>
-        </div>
+      {/* logout button */}
+      <button
+          type="button"
+          onClick={handleLogout}
+          className="flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold text-[#ba1a1a] bg-red-50/80 hover:bg-red-100 border border-red-200/70 transition-colors w-full"
+        >
+          <span className="material-symbols-outlined text-[18px]">logout</span>
+          <span>Keluar</span>
+        </button>
       </div>
     </aside>
   );

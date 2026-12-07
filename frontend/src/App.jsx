@@ -1,16 +1,34 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import DashboardPage from './pages/DashboardPage';
 import LoginPage from './pages/loginPage';
-import RecapPage from './pages/RecapPage';
+import RecapPage from './pages/recapPage';
+import SettingsPage from './pages/settingsPage';
+import ProtectedRoute from './components/protectedRoute';
 
 export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/" element={<Navigate to="/login" replace />} />
         <Route path="/login" element={<LoginPage />} />
-        <Route path="/dashboard" element={<DashboardPage />} />
-        <Route path="/rekapitulasi" element={<RecapPage />} />
+        <Route path="/dashboard" element={
+            <ProtectedRoute>
+              <DashboardPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route path="/rekapitulasi" element={
+            <ProtectedRoute>
+              <RecapPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route path="/pengaturan" element={
+            <ProtectedRoute allowedRoles={['owner']}>
+              <SettingsPage />
+            </ProtectedRoute>
+          }
+          />
       </Routes>
     </BrowserRouter>
   );

@@ -1,15 +1,20 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import api from '../services/api';
 
 export default function LoginPage() {
   const navigate = useNavigate();
 
-  const [role, setRole] = useState('kasir'); // 'kasir' | 'owner'
+  const [role, setRole] = useState('staf'); // 'staf' | 'owner'
   const [identifier, setIdentifier] = useState('');
   const [secret, setSecret] = useState('');
   const [showSecret, setShowSecret] = useState(false);
   const [rememberSession, setRememberSession] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
+
+  // state pesan & highlight error
+  const [errorMsg, setErrorMsg] = useState('');
+  const [errorField, setErrorField] = useState('');
   const [toastMessage, setToastMessage] = useState('');
 
   const triggerToast = (msg) => {
@@ -19,38 +24,72 @@ export default function LoginPage() {
     }, 3500);
   };
 
+  const clearError = () => {
+    if (errorMsg) setErrorMsg('');
+    if (errorField) setErrorField('');
+  };
+
   const handleRoleChange = (selectedRole) => {
     setRole(selectedRole);
     setIdentifier('');
     setSecret('');
     setShowSecret(false);
+    clearError();
   };
 
-  const handleLoginSubmit = (e) => {
+  const handleLoginSubmit = async (e) => {
     e.preventDefault();
+    clearError();
+
+    // validasi input kosong
+    if (!identifier.trim()) {
+      setErrorField('identifier');
+      setErrorMsg('Email wajib diisi.');
+      return;
+    }
+
+    if (!secret) {
+      setErrorField('password');
+      setErrorMsg('Kata sandi wajib diisi.');
+      return;
+    }
+
     setIsLoading(true);
 
-    // Simulasi autentikasi (siap dihubungkan ke POST /auth/login)
-    setTimeout(() => {
-      const userData =
-        role === 'owner'
-          ? {
-              name: 'Owner Sun Orange',
-              role: 'owner',
-              identifier: identifier || 'owner@sunorange.id',
-            }
-          : {
-              name: 'Siti Rahmawati',
-              role: 'karyawan',
-              identifier: identifier || 'KSR-0081',
-            };
+    try {
+      const mappedRole = role === 'owner' ? 'owner' : 'staf';
+      const response = await api.post('/auth/login', {
+        identifier: identifier.trim(),
+        password: secret,
+        role: mappedRole,
+      });
 
-      localStorage.setItem('accessToken', 'dummy-jwt-token-sun-orange');
-      localStorage.setItem('user', JSON.stringify(userData));
+      const { accessToken, user } = response.data.data;
 
-      setIsLoading(false);
+      localStorage.setItem('accessToken', accessToken);
+      localStorage.setItem('user', JSON.stringify(user));
+
       navigate('/dashboard');
-    }, 700);
+    } catch (err) {
+      const data = err.response?.data;
+      const serverMessage =
+        data?.message ||
+        'Gagal terhubung ke server. Pastikan backend berjalan.';
+
+      setErrorMsg(serverMessage);
+
+      // tandai input sesuai jenis error
+      if (data?.errorCode === 'USER_NOT_FOUND') {
+        setErrorField('identifier');
+      } else if (data?.errorCode === 'WRONG_PASSWORD') {
+        setErrorField('password');
+        setSecret(''); 
+      } else if (data?.errorCode === 'ROLE_MISMATCH') {
+        setErrorField('role');
+      }
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -96,9 +135,9 @@ export default function LoginPage() {
                 <div className="mt-6 p-1 rounded-xl bg-[#e5eeff] flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => handleRoleChange('kasir')}
+                    onClick={() => handleRoleChange('staf')}
                     className={`flex-1 py-2 px-3 rounded-lg text-sm font-semibold flex items-center justify-center gap-1.5 transition-all ${
-                      role === 'kasir'
+                      role === 'staf'
                         ? 'shadow-sm bg-white text-[#0b1c30]'
                         : 'text-[#584237] hover:text-[#0b1c30]'
                     }`}
@@ -106,7 +145,7 @@ export default function LoginPage() {
                     <span className="material-symbols-outlined text-[18px]">
                       point_of_sale
                     </span>
-                    <span>Kasir / Staf Outlet</span>
+                    <span>Staf</span>
                   </button>
 
                   <button
@@ -121,26 +160,39 @@ export default function LoginPage() {
                     <span className="material-symbols-outlined text-[18px]">
                       shield_person
                     </span>
-                    <span>Owner / Supervisor</span>
+                    <span>Owner</span>
                   </button>
                 </div>
 
+                {/* Banner Pesan Error Validasi */}
+                {errorMsg && (
+                  <div
+                    role="alert"
+                    className="mt-4 p-3.5 rounded-xl bg-[#ffdad6] border border-[#ba1a1a]/30 text-[#93000a] text-xs font-semibold flex items-start gap-2.5"
+                  >
+                    <span className="material-symbols-outlined text-[18px] shrink-0 mt-0.5">
+                      error
+                    </span>
+                    <span className="leading-relaxed">{errorMsg}</span>
+                  </div>
+                )}
+
                 {/* Login Form */}
-                <form onSubmit={handleLoginSubmit} className="mt-6 space-y-4">
+                <form onSubmit={handleLoginSubmit} noValidate className="mt-6 space-y-4">
                   {/* Identifier Field */}
                   <div>
                     <label
                       htmlFor="user-id"
                       className="block text-sm font-semibold text-[#0b1c30] mb-1.5"
                     >
-                      {role === 'kasir'
-                        ? 'ID Kasir / Email Staf'
-                        : 'Email Owner / Supervisor'}
+                      {role === 'staf'
+                        ? 'Email Staf'
+                        : 'Email Owner'}
                     </label>
                     <div className="relative">
                       <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#584237]">
                         <span className="material-symbols-outlined text-[20px]">
-                          {role === 'kasir' ? 'badge' : 'admin_panel_settings'}
+                          {role === 'staf' ? 'badge' : 'admin_panel_settings'}
                         </span>
                       </span>
                       <input
@@ -150,31 +202,35 @@ export default function LoginPage() {
                         value={identifier}
                         onChange={(e) => setIdentifier(e.target.value)}
                         placeholder={
-                          role === 'kasir'
-                            ? 'Contoh: KSR-0081 atau kasir@sunorange.id'
+                          role === 'staf'
+                            ? 'Contoh: staf@gmail.com'
                             : 'Contoh: owner@sunorange.id'
                         }
-                        className="w-full pl-10 pr-4 py-2.5 rounded-lg bg-[#eff4ff] text-[#0b1c30] placeholder:text-[#584237]/50 text-sm outline-none focus:bg-white focus:ring-2 focus:ring-[#f97316]/30 focus:shadow-sm transition-all"
-                      />
+                        className={`w-full pl-10 pr-4 py-2.5 rounded-lg text-[#0b1c30] placeholder:text-[#584237]/50 text-sm outline-none transition-all ${
+                          errorField === 'identifier'
+                            ? 'bg-[#ffdad6]/30 ring-2 ring-[#ba1a1a]'
+                            : 'bg-[#eff4ff] focus:bg-white focus:ring-2 focus:ring-[#f97316]/30 focus:shadow-sm'
+                        }`}
+                        />
                     </div>
                   </div>
 
-                  {/* PIN / Password Field */}
+                  {/* Password Field */}
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label
                         htmlFor="user-pin"
                         className="text-sm font-semibold text-[#0b1c30]"
                       >
-                        {role === 'kasir'
-                          ? 'PIN Akses Kasir (6 Digit)'
+                        {role === 'staf'
+                          ? 'Password'
                           : 'Kata Sandi Akun'}
                       </label>
                       <button
                         type="button"
                         onClick={() =>
                           triggerToast(
-                            'Hubungi Owner atau Admin Operasional untuk reset PIN / Kata Sandi.'
+                            'Hubungi Owner untuk reset Kata Sandi.'
                           )
                         }
                         className="text-xs text-[#9d4300] hover:underline font-semibold"
@@ -192,18 +248,15 @@ export default function LoginPage() {
                       <input
                         id="user-pin"
                         type={showSecret ? 'text' : 'password'}
-                        inputMode={role === 'kasir' ? 'numeric' : 'text'}
-                        maxLength={role === 'kasir' ? 6 : 64}
+                        maxLength={64}
                         required
                         value={secret}
                         onChange={(e) => setSecret(e.target.value)}
-                        placeholder={
-                          role === 'kasir' ? '••••••' : 'Masukkan kata sandi'
-                        }
-                        className={`w-full pl-10 pr-11 py-2.5 rounded-lg bg-[#eff4ff] text-[#0b1c30] placeholder:text-[#584237]/50 outline-none focus:bg-white focus:ring-2 focus:ring-[#f97316]/30 focus:shadow-sm transition-all ${
-                          role === 'kasir'
-                            ? 'font-mono-num text-lg tracking-widest'
-                            : 'text-sm'
+                        placeholder="Masukkan kata sandi"
+                        className={`w-full pl-10 pr-11 py-2.5 rounded-lg text-[#0b1c30] placeholder:text-[#584237]/50 text-sm outline-none transition-all [&::-ms-reveal]:hidden [&::-ms-clear]:hidden ${
+                          errorField === 'password'
+                            ? 'bg-[#ffdad6]/30 ring-2 ring-[#ba1a1a]'
+                            : 'bg-[#eff4ff] focus:bg-white focus:ring-2 focus:ring-[#f97316]/30 focus:shadow-sm'
                         }`}
                       />
                       <button
@@ -219,21 +272,6 @@ export default function LoginPage() {
                     </div>
                   </div>
 
-                  {/* Remember Session Checkbox */}
-                  <div className="flex items-center justify-between pt-1">
-                    <label className="flex items-center gap-2 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={rememberSession}
-                        onChange={(e) => setRememberSession(e.target.checked)}
-                        className="w-4 h-4 rounded text-[#f97316] accent-[#f97316] cursor-pointer"
-                      />
-                      <span className="text-xs text-[#584237]">
-                        Ingat sesi perangkat selama 12 jam (Shift Berjalan)
-                      </span>
-                    </label>
-                  </div>
-
                   {/* Submit Button */}
                   <button
                     type="submit"
@@ -241,9 +279,6 @@ export default function LoginPage() {
                     className="w-full mt-4 py-3 px-6 rounded-lg bg-[#f97316] hover:bg-[#9d4300] text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-md hover:shadow-lg transition-all active:scale-[0.99] disabled:opacity-70"
                   >
                     <span>{isLoading ? 'Memverifikasi...' : 'Masuk'}</span>
-                    <span className="material-symbols-outlined text-[20px]">
-                      arrow_forward
-                    </span>
                   </button>
                 </form>
 
