@@ -14,7 +14,20 @@ build/
 # Logs
 npm-debug.log*
 yarn-debug.log*
+*.log
 
 # OS
 .DS_Store
 Thumbs.db
+
+# Berkas uji / data unggahan lokal
+contoh*.csv
+uploads/
+*.db
+
+# Python (ai-service)
+.venv/
+__pycache__/
+
+# Editor
+.vscode/
