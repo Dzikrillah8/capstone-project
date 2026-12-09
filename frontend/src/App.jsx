@@ -1,9 +1,10 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import DashboardPage from './pages/DashboardPage';
-import LoginPage from './pages/loginPage';
-import RecapPage from './pages/recapPage';
-import SettingsPage from './pages/settingsPage';
-import ProtectedRoute from './components/protectedRoute';
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import DashboardPage from "./pages/DashboardPage";
+import LoginPage from "./pages/loginPage";
+import RecapPage from "./pages/recapPage";
+import SettingsPage from "./pages/settingsPage";
+import UnggahPage from "./pages/unggahPage";
+import ProtectedRoute from "./components/protectedRoute";
 
 export default function App() {
   return (
@@ -11,24 +12,38 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Navigate to="/login" replace />} />
         <Route path="/login" element={<LoginPage />} />
-        <Route path="/dashboard" element={
+        <Route
+          path="/dashboard"
+          element={
             <ProtectedRoute>
               <DashboardPage />
             </ProtectedRoute>
           }
         />
-        <Route path="/rekapitulasi" element={
+        <Route
+          path="/unggah"
+          element={
+            <ProtectedRoute>
+              <UnggahPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/rekapitulasi"
+          element={
             <ProtectedRoute>
               <RecapPage />
             </ProtectedRoute>
           }
         />
-        <Route path="/pengaturan" element={
-            <ProtectedRoute allowedRoles={['owner']}>
+        <Route
+          path="/pengaturan"
+          element={
+            <ProtectedRoute allowedRoles={["owner"]}>
               <SettingsPage />
             </ProtectedRoute>
           }
-          />
+        />
       </Routes>
     </BrowserRouter>
   );
