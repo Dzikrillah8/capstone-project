@@ -38,7 +38,12 @@ def build_features(df: pd.DataFrame, df_menu: pd.DataFrame) -> pd.DataFrame:
         raise ValueError(f"Kolom tidak ditemukan: {', '.join(kurang)}")
 
     df = df.copy()
-    df["tanggal"] = pd.to_datetime(df["tanggal"], format="%Y-%m-%d %H:%M:%S")
+    try:
+        df["tanggal"] = pd.to_datetime(df["tanggal"], format="%Y-%m-%d %H:%M:%S")
+    except (ValueError, TypeError):
+        raise ValueError(
+            "Format tanggal harus YYYY-MM-DD HH:MM:SS (contoh: 2026-08-01 10:33:25)"
+        ) from None
 
     # Fitur 1: selisih harga dari harga menu (0 = sesuai menu).
     # Produk yang tidak ada di menu dianggap 0 (tidak bisa dibandingkan).

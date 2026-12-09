@@ -198,21 +198,19 @@ Dashboard menampilkan 2–3 kalimat ringkasan penjualan yang mudah dipahami pemi
 - **Dipanggil dari server, bukan front-end**, agar API key tidak terekspos di browser.
 - **Hanya data agregat yang dikirim** ke Gemini; tidak ada data per transaksi maupun data pelanggan.
 
-**Model:** `gemini-2.5-flash` (dapat diganti lewat environment variable `GEMINI_MODEL`).
+**Model:** `gemini-3.5-flash-lite` (dapat diganti lewat environment variable `GEMINI_MODEL`).
 
-**Prompt** (lihat `app/summary.py`):
-```
-Kamu adalah asisten untuk pemilik UMKM jus dan smoothies.
-Tulis ringkasan penjualan dalam 2-3 kalimat, bahasa Indonesia yang santai dan mudah dipahami.
-Gunakan HANYA angka di bawah ini, jangan menambah atau menghitung angka baru.
+**Prompt terstruktur** (lihat `app/summary.py`):
 
-Periode: ...
-Total pendapatan: ...
-Jumlah transaksi: ...
-Menu terlaris: ...
-Metode pembayaran (%): ...
-Data perlu diperiksa: ...
-```
+1. **Format angka di kode, bukan oleh AI.** Sebelum masuk prompt, angka dan tanggal diubah ke gaya Indonesia: `52000000` → `Rp52.000.000`, `1100` → `1.100`, `46.0` → `46%`, dan `2026-08-01 s/d 2026-08-31` → `1–31 Agustus 2026`. Metode bayar diurutkan dari persentase terbesar.
+2. **Template dengan aturan tetap:** 2–3 kalimat, nada ramah dan sopan (sapaan "Kak"), salin angka persis tanpa menghitung ulang, sebutkan data perlu diperiksa (atau katakan semua aman bila 0), tanpa Markdown dan emoji.
+3. **Few-shot:** dua contoh data + ringkasan (periode satu minggu dengan 3 data perlu diperiksa, dan satu hari tanpa data bermasalah), agar gaya bahasa dan susunan kalimat konsisten.
+
+Contoh hasil:
+
+> Selama 1–31 Agustus 2026, penjualan mencapai Rp52.000.000 dari 1.100 transaksi, dengan Pure Local sebagai menu terlaris. Pembayaran paling banyak lewat QRIS (46%), disusul Tunai (42%) dan Transfer (12%). Ada 12 data yang perlu diperiksa, Kak, sebaiknya dicek sebelum laporan dikirim.
+
+> Contoh di atas adalah gambaran format yang diharapkan. Hasil sebenarnya dari Gemini dapat sedikit berbeda susunan kalimatnya, tetapi angkanya selalu sama dengan data yang dikirim.
 
 **Penanganan kegagalan:** jika API key kosong, Gemini lambat, terkena rate limit, atau kuota habis, endpoint mengembalikan `503` dengan pesan `"Ringkasan sedang tidak tersedia"`. Backend cukup menampilkan pesan tersebut; fitur lain (rekap, deteksi anomali, unduh Excel) tetap berjalan.
 
@@ -351,7 +349,7 @@ Salin `.env.example` menjadi `.env`. File `.env` tidak ikut di-commit (sudah ada
 | Variable | Wajib | Default | Keterangan |
 |---|---|---|---|
 | `GEMINI_API_KEY` | Ya (untuk `/summary`) | – | API key dari Google AI Studio |
-| `GEMINI_MODEL` | Tidak | `gemini-2.5-flash` | Nama model Gemini |
+| `GEMINI_MODEL` | Tidak | `gemini-3.5-flash-lite` | Nama model Gemini |
 
 ---
 
@@ -380,21 +378,21 @@ Buka http://127.0.0.1:8000/docs untuk mencoba endpoint lewat Swagger UI.
 
 ## 12. Pengujian API
 
-Endpoint diuji lewat `/docs` (Swagger UI) atau Postman. Isi kolom **Hasil** setelah pengujian.
+Endpoint diuji lewat `/docs` (Swagger UI) pada 9 Desember 2026, dengan model Random Forest dan Gemini `gemini-3.5-flash-lite`.
 
 | No | Endpoint | Skenario | Hasil yang diharapkan | Hasil |
 |---|---|---|---|---|
-| 1 | `GET /health` | Service berjalan | `200`, `{"status": "ok", "model": "random_forest"}` | |
-| 2 | `/detect-anomaly` | Data normal sesuai format | `200`, `is_anomaly: false` | |
-| 3 | `/detect-anomaly` | Harga tidak sesuai menu | `200`, `jenis_anomali: harga_beda_menu` | |
-| 4 | `/detect-anomaly` | Qty 40 | `200`, `jenis_anomali: qty_tidak_wajar` | |
-| 5 | `/detect-anomaly` | Dua baris sama, invoice beda, selisih 2 menit | Baris kedua `duplikat_mirip` | |
-| 6 | `/detect-anomaly` | Kolom `qty` tidak dikirim | `400` | |
-| 7 | `/detect-anomaly` | `transactions` kosong (`[]`) | `400` | |
-| 8 | `/detect-anomaly` | Format tanggal salah (`01/08/2026`) | `500` / pesan error jelas | |
-| 9 | `/summary` | Data lengkap + API key valid | `200`, kalimat ringkasan, angka sama dengan input | |
-| 10 | `/summary` | API key kosong / salah | `503`, `"Ringkasan sedang tidak tersedia"` | |
-| 11 | `/summary` | Field `total_pendapatan` tidak dikirim | `400` | |
+| 1 | `GET /health` | Service berjalan | `200`, `{"status": "ok", "model": "random_forest"}` | ✅ `200`, model `random_forest` |
+| 2 | `/detect-anomaly` | Data normal sesuai format | `200`, `is_anomaly: false` | ✅ `200`, `is_anomaly: false`, score 0 |
+| 3 | `/detect-anomaly` | Harga tidak sesuai menu | `200`, `jenis_anomali: harga_beda_menu` | ✅ `harga_beda_menu` (harga 2× menu) |
+| 4 | `/detect-anomaly` | Qty 40 | `200`, `jenis_anomali: qty_tidak_wajar` | ✅ `qty_tidak_wajar` |
+| 5 | `/detect-anomaly` | Dua baris sama, invoice beda, selisih 2 menit | Baris kedua `duplikat_mirip` | ✅ baris kedua `duplikat_mirip`, `total_anomali: 3` (tes 2–5 dalam satu request) |
+| 6 | `/detect-anomaly` | Kolom `qty` tidak dikirim | `400` | ✅ `400`, detail menunjuk `transactions[0].qty` (*Field required*) |
+| 7 | `/detect-anomaly` | `transactions` kosong (`[]`) | `400` | ✅ `400`, minimal 1 transaksi |
+| 8 | `/detect-anomaly` | Format tanggal salah (`01/08/2026`) | `400`, pesan format tanggal | ✅ `400`, "Format tanggal harus YYYY-MM-DD HH:MM:SS" |
+| 9 | `/summary` | Data lengkap + API key valid | `200`, kalimat ringkasan, angka sama dengan input | ✅ `200`, angka & format Indonesia sesuai input |
+| 10 | `/summary` | API key kosong / salah | `503`, `"Ringkasan sedang tidak tersedia"` | ✅ `503`, penyebab asli tercatat di log server |
+| 11 | `/summary` | Field `total_pendapatan` tidak dikirim | `400` | ✅ `400` |
 
 ---
 
@@ -434,7 +432,8 @@ ai-service/
 - [x] Isi tabel hasil & alasan pemilihan model
 - [x] Sambungkan `app/model.py` ke `models/anomaly_model.pkl`
 - [ ] Commit `models/anomaly_model.pkl` versi final
-- [ ] Uji `/summary` dengan API key Gemini
-- [ ] Isi tabel pengujian API (bagian 12)
+- [x] Uji `/summary` dengan API key Gemini
+- [x] Prompt terstruktur (format Indonesia + few-shot)
+- [x] Pengujian API (bagian 12): 11/11 skenario sesuai
 - [ ] Deploy (Render / Railway / Hugging Face Spaces)
 - [ ] Uji model pada data uji tambahan dari tim DS (bila tersedia)
