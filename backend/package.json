@@ -9,7 +9,10 @@
     "dev": "nodemon src/server.js",
     "start:dev": "nodemon src/server.js",
     "migrate:up": "node-pg-migrate up",
+    "migrate:down": "node-pg-migrate down",
+    "migrate:create": "node-pg-migrate create",
     "seed:owner": "node src/seeders/seedOwner.js",
+    "seed:staf": "node src/seeders/seedStaf.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
@@ -17,11 +20,15 @@
   "license": "ISC",
   "dependencies": {
     "bcrypt": "^6.0.0",
+    "better-sqlite3": "^13.2.0",
     "cors": "^2.8.6",
+    "csv-parse": "^7.0.3",
     "dotenv": "^18.0.10",
+    "exceljs": "^4.4.0",
     "express": "^5.3.0",
     "joi": "^18.3.2",
     "jsonwebtoken": "^9.0.3",
+    "multer": "^2.5.0",
     "nanoid": "^6.0.2",
     "pg": "^8.23.1"
   },
