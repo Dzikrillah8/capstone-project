@@ -11,6 +11,7 @@
     "migrate:up": "node-pg-migrate up",
     "migrate:down": "node-pg-migrate down",
     "migrate:create": "node-pg-migrate create",
+    "migrate": "node-pg-migrate",
     "seed:owner": "node src/seeders/seedOwner.js",
     "seed:staf": "node src/seeders/seedStaf.js",
     "test": "echo \"Error: no test specified\" && exit 1"
@@ -19,6 +20,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "axios": "^1.22.0",
     "bcrypt": "^6.0.0",
     "better-sqlite3": "^13.2.0",
     "cors": "^2.8.6",

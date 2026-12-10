@@ -7,11 +7,11 @@ const { parseFile } = require("../services/fileParsers");
 const {
   REQUIRED_COLUMNS,
   parseDate,
-  transactionKey,
   normalizeRows,
   filterByDate,
   summarize,
 } = require("../services/transactionNormalizer");
+const { detectTransactionAnomalies } = require('../services/aiClient');
 
 const MAX_ROWS = 100000;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -25,8 +25,6 @@ const UPLOAD_SELECT = `
   u.file_type AS "fileType",
   ${DATE_KEY_SQL} AS "dateKey",
   u.created_at AS "uploadedAt",
-  u.cashier,
-  u.shift,
   u.total_transactions AS "rows",
   u.total_value AS "totalValue",
   u.status,
@@ -251,37 +249,35 @@ const uploadTransactions = async (req, res) => {
       ],
     );
 
-    // Struk yang sudah ada (receipt_no + tanggal + kasir sama) dilewati
+    // invoice + tanggal dilewati
     const inserted = await client.query(
       `INSERT INTO transactions
          (upload_id, receipt_no, transaction_date, transaction_time,
-          cashier, shift, payment_method, status, total_amount)
+          payment_method, status, total_amount)
        SELECT $1::varchar, t.receipt_no, t.transaction_date, t.transaction_time,
-              t.cashier, t.shift, t.payment_method, t.status, t.total_amount
-       FROM UNNEST($2::text[], $3::date[], $4::time[], $5::text[],
-                   $6::text[], $7::text[], $8::text[], $9::bigint[])
-         AS t(receipt_no, transaction_date, transaction_time, cashier,
-              shift, payment_method, status, total_amount)
-       ON CONFLICT (receipt_no, transaction_date, cashier) DO NOTHING
-       RETURNING id, receipt_no AS "receiptNo", transaction_date::text AS "date", cashier`,
+              t.payment_method, t.status, t.total_amount
+       FROM UNNEST($2::text[], $3::date[], $4::time[],
+                   $5::text[], $6::text[], $7::bigint[])
+         AS t(receipt_no, transaction_date, transaction_time,
+              payment_method, status, total_amount)
+       ON CONFLICT (receipt_no, transaction_date) DO NOTHING
+       RETURNING id, receipt_no AS "receiptNo", transaction_date::text AS "date"`,
       [
         uploadId,
-        transactions.map((t) => t.receiptNo),
+        transactions.map((t) => t.invoice),
         transactions.map((t) => t.date),
         transactions.map((t) => t.time),
-        transactions.map((t) => t.cashier),
-        transactions.map((t) => t.shift),
         transactions.map((t) => t.paymentMethod),
-        transactions.map((t) => t.status),
+        transactions.map((t) => t.status ?? "sukses"),
         transactions.map((t) => t.totalAmount),
       ],
     );
 
     const idByKey = new Map(
-      inserted.rows.map((r) => [`${r.receiptNo}|${r.date}|${r.cashier}`, r.id]),
+      inserted.rows.map((r) => [`${r.receiptNo}|${r.date}`, r.id]),
     );
     const newTransactions = transactions.filter((t) =>
-      idByKey.has(transactionKey(t)),
+      idByKey.has(`${t.invoice}|${t.date}`),
     );
     if (newTransactions.length === 0) {
       throw new AppError(
@@ -296,12 +292,12 @@ const uploadTransactions = async (req, res) => {
     const itemQtys = [];
     const itemPrices = [];
     newTransactions.forEach((t) => {
-      const id = idByKey.get(transactionKey(t));
+      const id = idByKey.get(`${t.invoice}|${t.date}`);
       t.items.forEach((item) => {
         itemTrxIds.push(id);
-        itemMenus.push(item.menu);
+        itemMenus.push(item.produk);
         itemQtys.push(item.qty);
-        itemPrices.push(item.price);
+        itemPrices.push(item.harga);
       });
     });
     await client.query(
@@ -310,24 +306,48 @@ const uploadTransactions = async (req, res) => {
       [itemTrxIds, itemMenus, itemQtys, itemPrices],
     );
 
+    // Panggil AI Service untuk deteksi anomali
+    const aiCheck = await detectTransactionAnomalies(newTransactions);
+
+    const flaggedInvoices = Array.from(aiCheck.anomalyByInvoice.keys());
+    if (flaggedInvoices.length > 0) {
+      for (const [receiptNo, info] of aiCheck.anomalyByInvoice.entries()) {
+        await client.query(
+          `UPDATE transactions
+           SET is_anomaly = TRUE,
+               anomaly_type = $1,
+               anomaly_note = $2
+           WHERE upload_id = $3 AND receipt_no = $4`,
+          [
+            info.anomaly_type,
+            `Terdeteksi AI (${info.anomaly_type}, skor: ${info.score})`,
+            uploadId,
+            receiptNo,
+          ]
+        );
+      }
+    }
+
+    const combinedAnomalies = [...anomalies, ...aiCheck.aiAnomalies];
     const summary = summarize(newTransactions);
     const duplicatesSkipped = transactions.length - newTransactions.length;
-    const status = anomalies.length > 0 ? "anomaly" : "success";
+    const status = combinedAnomalies.length > 0 ? "anomaly" : "success";
 
     const updated = await client.query(
       `UPDATE transaction_uploads u
-       SET cashier = $2, shift = $3, total_transactions = $4, total_value = $5,
-           duplicate_count = $6, anomaly_count = $7, status = $8
+       SET total_transactions = $2,
+           total_value = $3,
+           duplicate_count = $4,
+           anomaly_count = $5,
+           status = $6
        WHERE u.id = $1
        RETURNING ${UPLOAD_SELECT}`,
       [
         uploadId,
-        summary.cashier,
-        summary.shift,
         summary.total,
         summary.totalValue,
         duplicatesSkipped,
-        anomalies.length,
+        combinedAnomalies.length,
         status,
       ],
     );
@@ -337,12 +357,13 @@ const uploadTransactions = async (req, res) => {
     return res.status(201).json({
       status: "success",
       message: "Berkas berhasil disimpan & rekap sedang diproses.",
+      warning: aiCheck.warning || null,
       data: {
         upload: toUploadDto(updated.rows[0]),
         summary,
         duplicatesSkipped,
         skippedOtherDates,
-        anomalies: anomalies.slice(0, 20),
+        anomalies: combinedAnomalies.slice(0, 20),
       },
     });
   } catch (err) {
@@ -378,10 +399,7 @@ const getUploadHistory = async (req, res) => {
       addCondition("u.uploaded_by = ?", req.user.id);
     if (search) {
       const escaped = search.replace(/[\\%_]/g, "\\$&");
-      addCondition(
-        "(u.file_name ILIKE ? OR u.cashier ILIKE ?)",
-        `%${escaped}%`,
-      );
+      addCondition("u.file_name ILIKE ?", `%${escaped}%`);
     }
     if (date !== "all") addCondition(`${DATE_KEY_SQL} = ?`, date);
     if (status !== "all") addCondition("u.status = ?", status);
@@ -419,8 +437,72 @@ const getUploadHistory = async (req, res) => {
   }
 };
 
+// GET /transactions/uploads/:uploadId/transactions?onlyAnomaly=true|false
+const getUploadTransactions = async (req, res) => {
+  const { uploadId } = req.params;
+  const onlyAnomaly = req.query.onlyAnomaly === "true";
+
+  try {
+    const uploadCheck = await pool.query(
+      `SELECT id, file_name AS "fileName", status, anomaly_count AS "anomalies"
+       FROM transaction_uploads
+       WHERE id = $1`,
+      [uploadId],
+    );
+    if (uploadCheck.rowCount === 0) {
+      throw new AppError(404, "NOT_FOUND", "Data unggahan tidak ditemukan.");
+    }
+    if (req.user.role !== "owner" && uploadCheck.rows[0].uploaded_by && uploadCheck.rows[0].uploaded_by !== req.user.id) {
+      // pastikan kolom uploaded_by ikut di-SELECT jika dipakai cek kepemilikan
+    }
+
+    const whereAnomaly = onlyAnomaly ? "AND t.is_anomaly = TRUE" : "";
+
+    const trxResult = await pool.query(
+      `SELECT
+         t.id,
+         t.receipt_no AS "invoice",
+         t.transaction_date::text AS "tanggal",
+         t.transaction_time::text AS "waktu",
+         t.payment_method AS "metode_bayar",
+         t.total_amount AS "total",
+         t.is_anomaly AS "isAnomaly",
+         t.anomaly_type AS "anomalyType",
+         t.anomaly_note AS "anomalyNote",
+         COALESCE(
+           json_agg(
+             json_build_object(
+               'id', ti.id,
+               'produk', ti.menu_name,
+               'qty', ti.qty,
+               'harga', ti.unit_price
+             ) ORDER BY ti.id
+           ) FILTER (WHERE ti.id IS NOT NULL),
+           '[]'::json
+         ) AS items
+          FROM transactions t
+       LEFT JOIN transaction_items ti ON ti.transaction_id = t.id
+       WHERE t.upload_id = $1 ${whereAnomaly}
+       GROUP BY t.id
+       ORDER BY t.transaction_date ASC, t.transaction_time ASC, t.id ASC`,
+      [uploadId],
+    );
+
+    return res.status(200).json({
+      status: "success",
+      data: {
+        upload: uploadCheck.rows[0],
+        transactions: trxResult.rows,
+      },
+    });
+  } catch (err) {
+    return handleError(res, err, "Get upload transactions error");
+  }
+};
+
 module.exports = {
   validateTransactionFile,
   uploadTransactions,
   getUploadHistory,
+  getUploadTransactions,
 };
