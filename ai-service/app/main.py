@@ -19,7 +19,7 @@ from app.schemas import (
 
 load_dotenv()
 
-app = FastAPI(title="Sun Orange Caravan - AI Service", version="0.1.0")
+app = FastAPI(title="Sun Orange Caravan - AI Service", version="0.3.0")
 
 
 # 400: format data salah / kolom kurang (default FastAPI 422, disesuaikan kontrak)
@@ -33,7 +33,7 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "model": model.model_status()}
 
 
 @app.post(
@@ -44,6 +44,12 @@ def health():
 def detect_anomaly(req: DetectRequest):
     try:
         results = model.detect(req.transactions)
+    except ValueError as e:
+        # mis. format tanggal bukan YYYY-MM-DD HH:MM:SS
+        return JSONResponse(
+            status_code=400,
+            content={"error": "Format data salah", "detail": str(e)},
+        )
     except Exception:
         return JSONResponse(status_code=500, content={"error": "Model gagal memproses data"})
     return DetectResponse(

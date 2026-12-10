@@ -1,70 +1,67 @@
 """Deteksi anomali (3 jenis milik AE): harga_beda_menu, qty_tidak_wajar, duplikat_mirip.
 
-SEKARANG: versi DUMMY berbasis aturan + fitur, supaya FS bisa langsung integrasi.
-NANTI: ganti bagian klasifikasi dengan model ML terlatih (file .pkl di folder models/),
-fitur dari `build_features()` tetap dipakai sebagai preprocessing.
-"""
-import csv
-from datetime import datetime
-from pathlib import Path
-from typing import Dict, List
+Memakai model Random Forest dari models/anomaly_model.pkl, hasil
+notebooks/anomaly_detection.ipynb. Fitur dihitung oleh app/features.py,
+sama persis dengan saat training.
 
+Bila file model belum ada, dipakai aturan sederhana (fallback) agar API tetap
+bisa dicoba. Status model terlihat di GET /health.
+"""
+from pathlib import Path
+from typing import List
+
+import joblib
+import pandas as pd
+
+from app.features import build_features, load_menu
 from app.schemas import DetectResult, Transaction
 
-MENU_PATH = Path(__file__).resolve().parent.parent / "data" / "menu_master.csv"
-QTY_MAKS_WAJAR = 10        # data normal qty 1-5
-JEDA_DUPLIKAT_DETIK = 300  # baris isi sama, invoice beda, <= 5 menit
+MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "anomaly_model.pkl"
+
+_menu = load_menu()
+_bundle = joblib.load(MODEL_PATH) if MODEL_PATH.exists() else None
 
 
-def load_menu() -> Dict[str, int]:
-    with open(MENU_PATH, newline="", encoding="utf-8") as f:
-        return {row["produk"]: int(row["harga"]) for row in csv.DictReader(f)}
+def model_status() -> str:
+    return "random_forest" if _bundle is not None else "fallback_aturan"
 
 
-MENU = load_menu()
-
-
-def build_features(transactions: List[Transaction]) -> List[dict]:
-    """Preprocessing: ubah transaksi jadi fitur yang dipakai model."""
-    rows = sorted(
-        enumerate(transactions),
-        key=lambda x: datetime.strptime(x[1].tanggal, "%Y-%m-%d %H:%M:%S"),
-    )
-    last_seen = {}  # isi baris -> (waktu, invoice) terakhir
-    feats = [None] * len(transactions)
-
-    for idx, trx in rows:
-        waktu = datetime.strptime(trx.tanggal, "%Y-%m-%d %H:%M:%S")
-        harga_menu = MENU.get(trx.produk)
-        key = (trx.produk, trx.harga, trx.qty, trx.total, trx.metode_bayar)
-
-        ada_mirip = 0
-        if key in last_seen:
-            t_prev, inv_prev = last_seen[key]
-            if (waktu - t_prev).total_seconds() <= JEDA_DUPLIKAT_DETIK and inv_prev != trx.invoice:
-                ada_mirip = 1
-        last_seen[key] = (waktu, trx.invoice)
-
-        feats[idx] = {
-            "rasio_harga": trx.harga / harga_menu if harga_menu else 1.0,
-            "qty": trx.qty,
-            "ada_baris_mirip": ada_mirip,
-        }
-    return feats
+def _fallback(fitur: pd.DataFrame) -> List[tuple]:
+    """Aturan sederhana, hanya dipakai bila model belum tersedia."""
+    hasil = []
+    for _, f in fitur.iterrows():
+        if f["selisih_rasio"] > 0.01:
+            hasil.append(("harga_beda_menu", 0.9))
+        elif f["qty"] > 10:
+            hasil.append(("qty_tidak_wajar", 0.85))
+        elif f["ada_baris_mirip"]:
+            hasil.append(("duplikat_mirip", 0.7))
+        else:
+            hasil.append(("normal", 0.05))
+    return hasil
 
 
 def detect(transactions: List[Transaction]) -> List[DetectResult]:
-    results = []
-    for trx, f in zip(transactions, build_features(transactions)):
-        jenis, score = None, 0.05
-        if abs(f["rasio_harga"] - 1) > 0.01:
-            jenis, score = "harga_beda_menu", 0.9
-        elif f["qty"] > QTY_MAKS_WAJAR:
-            jenis, score = "qty_tidak_wajar", 0.85
-        elif f["ada_baris_mirip"]:
-            jenis, score = "duplikat_mirip", 0.7
-        results.append(
-            DetectResult(invoice=trx.invoice, is_anomaly=jenis is not None,
-                         score=score, jenis_anomali=jenis)
+    df = pd.DataFrame([t.model_dump() for t in transactions])
+    df = build_features(df, _menu)
+
+    if _bundle is None:
+        prediksi = _fallback(df)
+    else:
+        model, fitur = _bundle["model"], _bundle["fitur"]
+        X = df[fitur]
+        jenis = model.predict(X)
+        # score = peluang transaksi BUKAN normal (0-1)
+        idx_normal = list(model.classes_).index("normal")
+        score = 1 - model.predict_proba(X)[:, idx_normal]
+        prediksi = list(zip(jenis, score))
+
+    return [
+        DetectResult(
+            invoice=t.invoice,
+            is_anomaly=jenis != "normal",
+            score=round(float(s), 3),
+            jenis_anomali=None if jenis == "normal" else jenis,
         )
-    return results
+        for t, (jenis, s) in zip(transactions, prediksi)
+    ]

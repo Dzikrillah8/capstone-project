@@ -1,5 +1,12 @@
-fastapi
-uvicorn[standard]
-pydantic>=2
-python-dotenv
-google-genai
+# API
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+pydantic==2.14.4
+python-dotenv==1.2.4
+google-genai==3.6.1
+
+# Model (versi harus sama dengan saat models/anomaly_model.pkl dibuat)
+scikit-learn==1.9.1
+pandas==3.1.2
+numpy==2.5.5
+joblib==1.6.0
