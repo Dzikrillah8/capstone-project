@@ -1,6 +1,8 @@
-import { useState, useRef, useMemo, useEffect } from "react";
+import { useState, useRef, useMemo, useEffect, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import TopNavbar from "../components/TopNavbar";
+import api from "../services/api"; //axios instance
 
 /* ============================================================
  * KONSTANTA & DATA SIMULASI
@@ -9,90 +11,11 @@ import TopNavbar from "../components/TopNavbar";
  * ============================================================ */
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
 const ALLOWED_EXT = ["db", "xlsx", "csv"];
-const TOTAL_FILES = 38;
-const TOTAL_PAGES = 12;
-
-// Hasil "parsing" simulasi untuk panel Verifikasi Skema POS
-const SCAN_RESULT = {
-  total: 146,
-  totalValue: "Rp 4.825.000",
-  timeRange: "14:02 - 21:55",
-  cashier: "Siti Rahma",
-  shift: "Shift Siang",
-  methods: [
-    { key: "tunai", label: "TUNAI", count: 62, value: "Rp 1.860.000" },
-    { key: "qris", label: "QRIS", count: 78, value: "Rp 2.685.000" },
-    { key: "debit", label: "DEBIT", count: 6, value: "Rp 280.000" },
-  ],
-  voids: ["#TRX-88190", "#TRX-88204"],
-};
-
 const FILE_TYPE_META = {
   db: { icon: "database", box: "bg-orange-50 text-[#f97316]" },
   xlsx: { icon: "table_view", box: "bg-emerald-50 text-[#006c49]" },
   csv: { icon: "receipt_long", box: "bg-sky-50 text-[#006591]" },
 };
-
-const INITIAL_HISTORY = [
-  {
-    id: 1,
-    fileName: "kasirq_caravan01_shift2_20241014.db",
-    fileType: "db",
-    dateKey: "2024-10-14",
-    uploadDate: "14 Okt 2024",
-    uploadTime: "16:40:12 WIB",
-    cashier: "Siti Rahma",
-    shift: "Shift Siang (14–22)",
-    rows: 146,
-    status: "success",
-    anomalies: 0,
-  },
-  {
-    id: 2,
-    fileName: "export_rekap_caravan02_shift1.xlsx",
-    fileType: "xlsx",
-    dateKey: "2024-10-14",
-    uploadDate: "14 Okt 2024",
-    uploadTime: "14:15:00 WIB",
-    cashier: "Dimas Bagus",
-    shift: "Shift Pagi (07–14)",
-    rows: 98,
-    status: "anomaly",
-    anomalies: 4,
-  },
-  {
-    id: 3,
-    fileName: "kasirq_caravan01_shift2_20241013.db",
-    fileType: "db",
-    dateKey: "2024-10-13",
-    uploadDate: "13 Okt 2024",
-    uploadTime: "22:05:44 WIB",
-    cashier: "Siti Rahma",
-    shift: "Shift Siang (14–22)",
-    rows: 184,
-    status: "balanced",
-    anomalies: 0,
-  },
-  {
-    id: 4,
-    fileName: "kasirq_export_caravan02_shift1_20241013.csv",
-    fileType: "csv",
-    dateKey: "2024-10-13",
-    uploadDate: "13 Okt 2024",
-    uploadTime: "14:08:31 WIB",
-    cashier: "Dimas Bagus",
-    shift: "Shift Pagi (07–14)",
-    rows: 92,
-    status: "success",
-    anomalies: 0,
-  },
-];
-
-const DATE_FILTER_OPTIONS = [
-  { value: "all", label: "Semua Tanggal (Okt 2024)" },
-  { value: "2024-10-14", label: "14 Okt 2024" },
-  { value: "2024-10-13", label: "13 Okt 2024" },
-];
 
 const STATUS_FILTER_OPTIONS = [
   { value: "all", label: "Semua Status" },
@@ -125,23 +48,51 @@ const STATUS_STYLE = {
   anomaly: { cls: "bg-[#ffdad6] text-[#93000a]", dot: null },
 };
 
-/* ============================================================
- * HELPER
- * ============================================================ */
+// helper 
 function todayWIB() {
-  // format YYYY-MM-DD untuk <input type="date">
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
 }
 
 function formatDateID(isoDate) {
   if (!isoDate) return "-";
-  const [y, m, d] = isoDate.split("-").map(Number);
+  const cleanDate = String(isoDate).slice(0, 10);
+  const [y, m, d] = cleanDate.split("-").map(Number);
+  if (!y || !m || !d) return cleanDate;
   return new Intl.DateTimeFormat("id-ID", {
     day: "numeric",
     month: "short",
     year: "numeric",
     timeZone: "UTC",
   }).format(new Date(Date.UTC(y, m - 1, d)));
+}
+
+function formatTimestampWIB(isoTimestamp) {
+  if (!isoTimestamp) return { date: "-", time: "-" };
+  const dt = new Date(isoTimestamp);
+  const date = new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Asia/Jakarta",
+  }).format(dt);
+  const time = new Intl.DateTimeFormat("id-ID", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+    timeZone: "Asia/Jakarta",
+  })
+    .format(dt)
+    .replace(/\./g, ":");
+  return { date, time: `${time} WIB` };
+}
+
+function formatRupiah(num) {
+  return new Intl.NumberFormat("id-ID", {
+    style: "currency",
+    currency: "IDR",
+    maximumFractionDigits: 0,
+  }).format(Number(num) || 0);
 }
 
 function formatSize(bytes) {
@@ -156,13 +107,93 @@ function getExt(name = "") {
 function statusLabel(item) {
   if (item.status === "success") return "SUKSES DIIMPOR";
   if (item.status === "balanced") return "SEIMBANG & SELESAI";
-  return `${item.anomalies} ANOMALI DITEMUKAN`;
+  return `${item.anomalies || 0} ANOMALI DITEMUKAN`;
 }
+
+// const FILE_TYPE_META = {
+//   db: { icon: "database", box: "bg-orange-50 text-[#f97316]" },
+//   xlsx: { icon: "table_view", box: "bg-emerald-50 text-[#006c49]" },
+//   csv: { icon: "receipt_long", box: "bg-sky-50 text-[#006591]" },
+// };
+
+
+// const DATE_FILTER_OPTIONS = [
+//   { value: "all", label: "Semua Tanggal (Okt 2024)" },
+//   { value: "2024-10-14", label: "14 Okt 2024" },
+//   { value: "2024-10-13", label: "13 Okt 2024" },
+// ];
+
+// const STATUS_FILTER_OPTIONS = [
+//   { value: "all", label: "Semua Status" },
+//   { value: "success", label: "Sukses Diimpor" },
+//   { value: "anomaly", label: "Anomali Ditemukan" },
+//   { value: "balanced", label: "Seimbang & Selesai" },
+// ];
+
+// const GUIDE_STEPS = [
+//   {
+//     color: "bg-[#f97316]",
+//     title: "Langkah 1: Pilih Tanggal Transaksi",
+//     desc: 'Pilih "Hanya Tanggal Tertentu" agar data shift kemarin tidak terhitung ganda.',
+//   },
+//   {
+//     color: "bg-[#09a4e8]",
+//     title: "Langkah 2: Unggah Berkas Kasir",
+//     desc: "Tarik berkas kasirq_pos.db, Excel, atau CSV dari tablet kasir (maks. 10 MB).",
+//   },
+//   {
+//     color: "bg-[#006c49]",
+//     title: "Langkah 3: Verifikasi & Proses Rekap",
+//     desc: "Periksa ringkasan di panel Verifikasi Skema POS, lalu klik Simpan & Proses Rekap.",
+//   },
+// ];
+
+// const STATUS_STYLE = {
+//   success: { cls: "bg-[#6ffbbe] text-[#002113]", dot: "bg-[#006c49]" },
+//   balanced: { cls: "bg-[#6ffbbe] text-[#002113]", dot: "bg-[#006c49]" },
+//   anomaly: { cls: "bg-[#ffdad6] text-[#93000a]", dot: null },
+// };
+
+// /* ============================================================
+//  * HELPER
+//  * ============================================================ */
+// function todayWIB() {
+//   // format YYYY-MM-DD untuk <input type="date">
+//   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
+// }
+
+// function formatDateID(isoDate) {
+//   if (!isoDate) return "-";
+//   const [y, m, d] = isoDate.split("-").map(Number);
+//   return new Intl.DateTimeFormat("id-ID", {
+//     day: "numeric",
+//     month: "short",
+//     year: "numeric",
+//     timeZone: "UTC",
+//   }).format(new Date(Date.UTC(y, m - 1, d)));
+// }
+
+// function formatSize(bytes) {
+//   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+//   return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, "")} MB`;
+// }
+
+// function getExt(name = "") {
+//   return name.split(".").pop().toLowerCase();
+// }
+
+// function statusLabel(item) {
+//   if (item.status === "success") return "SUKSES DIIMPOR";
+//   if (item.status === "balanced") return "SEIMBANG & SELESAI";
+//   return `${item.anomalies} ANOMALI DITEMUKAN`;
+// }
 
 /* ============================================================
  * HALAMAN UNGGAH TRANSAKSI
  * ============================================================ */
 export default function UnggahPage() {
+  const navigate = useNavigate();
+
   // --- Pemilih tanggal ---
   const [dateMode, setDateMode] = useState("single"); // 'single' | 'all'
   const [selectedDate, setSelectedDate] = useState(todayWIB);
@@ -171,18 +202,62 @@ export default function UnggahPage() {
   // upload: null | { file, name, size, ext, status: 'uploading'|'verified', progress, parseTime }
   const [upload, setUpload] = useState(null);
   const [uploadError, setUploadError] = useState("");
+  const [aiWarning, setAiWarning] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const fileInputRef = useRef(null);
   const progressTimer = useRef(null);
+  const [scanResult, setScanResult] = useState(null);
+
+  // state untuk modal detail transaksi
+const [detailModal, setDetailModal] = useState({
+  open: false,
+  mode: "view", // "view" | "fix"
+  upload: null,
+  transactions: [],
+  loading: false,
+});
+
+const handleOpenUploadDetail = async (item, mode) => {
+  const onlyAnomaly = mode === "fix";
+  setDetailModal({
+    open: true,
+    mode,
+    upload: item,
+    transactions: [],
+    loading: true,
+  });
+
+  try {
+    const res = await api.get(
+      `/transactions/uploads/${item.id}/transactions`,
+      { params: { onlyAnomaly } },
+    );
+    setDetailModal((prev) => ({
+      ...prev,
+      loading: false,
+      transactions: res.data?.data?.transactions || [],
+    }));
+  } catch (err) {
+    setDetailModal((prev) => ({ ...prev, loading: false }));
+    showToast(err?.response?.data?.message || "Gagal memuat detail transaksi.");
+  }
+};
 
   // --- Riwayat ---
-  const [history, setHistory] = useState(INITIAL_HISTORY);
+  const [history, setHistory] = useState([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
-  const [dateFilter, setDateFilter] = useState("all");
+  const [dateFilter, setDateFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState({
+    page: 1,
+    limit: 10,
+    totalItems: 0,
+    totalPages: 1,
+  });
 
   // --- UI ---
   const [toast, setToast] = useState("");
@@ -202,6 +277,100 @@ export default function UnggahPage() {
     toastTimer.current = setTimeout(() => setToast(""), 3000);
   };
 
+  // riwayat unggahan dari backend
+  const fetchHistory = useCallback(
+    async (targetPage = page, silent = false) => {
+      if (!silent) setIsLoadingHistory(true);
+      try {
+        const res = await api.get("/transactions/uploads", {
+          params: {
+            page: targetPage,
+            limit: 10,
+            search: searchQuery.trim() || undefined,
+            date: dateFilter || "all",
+            status: statusFilter,
+          },
+        });
+        const { uploads, pagination: pag } = res.data.data;
+        setHistory(uploads || []);
+        if (pag) setPagination(pag);
+      } catch (err) {
+        console.error("Gagal memuat riwayat unggahan:", err);
+      } finally {
+        setIsLoadingHistory(false);
+        setIsRefreshing(false);
+      }
+    },
+    [page, searchQuery, dateFilter, statusFilter]
+  );
+
+  useEffect(() => {
+    fetchHistory(page);
+  }, [fetchHistory, page]);
+
+  // Reset ke halaman 1 setiap kali filter berubah
+  useEffect(() => {
+    setPage(1);
+  }, [searchQuery, dateFilter, statusFilter]);
+
+  // validasi & upload berkas ke backend
+  const validateFileWithServer = async (file, modeVal, dateVal) => {
+    const ext = getExt(file.name);
+    setUploadError("");
+    setAiWarning("");
+    setScanResult(null);
+
+    const startedAt = performance.now();
+    setUpload({
+      file,
+      name: file.name,
+      size: file.size,
+      ext,
+      status: "uploading",
+      progress: 25,
+      parseTime: null,
+    });
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("mode", modeVal);
+      if (modeVal === "single" && dateVal) {
+        formData.append("date", dateVal);
+      }
+
+      const res = await api.post("/transactions/validate", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+        onUploadProgress: (evt) => {
+          if (evt.total) {
+            const pct = Math.min(90, Math.round((evt.loaded / evt.total) * 90));
+            setUpload((prev) => (prev ? { ...prev, progress: pct } : prev));
+          }
+        },
+      });
+
+      const elapsed = ((performance.now() - startedAt) / 1000).toFixed(1);
+      setScanResult(res.data.data);
+      setUpload((prev) =>
+        prev
+          ? {
+              ...prev,
+              progress: 100,
+              status: "verified",
+              parseTime: elapsed,
+            }
+          : prev
+      );
+    } catch (err) {
+      setUpload(null);
+      setScanResult(null);
+      setUploadError(
+        err.response?.data?.message ||
+          "Berkas gagal diverifikasi. Periksa format kolom KasirQ."
+      );
+    }
+  };
+
   /* ---------- Unggah berkas ---------- */
   const handleFile = (file) => {
     if (!file) return;
@@ -218,42 +387,27 @@ export default function UnggahPage() {
       return;
     }
 
-    setUploadError("");
-    clearInterval(progressTimer.current);
-    const startedAt = performance.now();
-    setUpload({
-      file,
-      name: file.name,
-      size: file.size,
-      ext,
-      status: "uploading",
-      progress: 0,
-      parseTime: null,
-    });
+    validateFileWithServer(file, dateMode, selectedDate);
+  };
 
-    // TODO: ganti simulasi ini dengan request ke backend (multipart/form-data),
-    // mis. api.post('/transactions/validate', formData, { onUploadProgress })
-    progressTimer.current = setInterval(() => {
-      setUpload((prev) => {
-        if (!prev) return prev;
-        const next = Math.min(100, prev.progress + 10 + Math.random() * 15);
-        if (next >= 100) {
-          clearInterval(progressTimer.current);
-          return {
-            ...prev,
-            progress: 100,
-            status: "verified",
-            parseTime: ((performance.now() - startedAt) / 1000).toFixed(1),
-          };
-        }
-        return { ...prev, progress: next };
-      });
-    }, 120);
+  // Re-validasi otomatis jika user mengganti mode tanggal / tanggal saat file sudah dipilih
+  const handleChangeDateMode = (newMode) => {
+    setDateMode(newMode);
+    if (upload?.file) {
+      validateFileWithServer(upload.file, newMode, selectedDate);
+    }
+  };
+
+  const handleChangeSelectedDate = (newDate) => {
+    setSelectedDate(newDate);
+    if (upload?.file && dateMode === "single" && newDate) {
+      validateFileWithServer(upload.file, "single", newDate);
+    }
   };
 
   const handleInputChange = (e) => {
     handleFile(e.target.files?.[0]);
-    e.target.value = ""; // izinkan memilih berkas yang sama lagi
+    e.target.value = "";
   };
 
   const handleDrop = (e) => {
@@ -265,17 +419,17 @@ export default function UnggahPage() {
   const openFilePicker = () => fileInputRef.current?.click();
 
   const handleReplaceFile = () => {
-    clearInterval(progressTimer.current);
     setUpload(null);
+    setScanResult(null);
     setUploadError("");
+    setAiWarning("");
     openFilePicker();
   };
 
   const handleDownloadTemplate = () => {
     const header =
       "no_struk,tanggal,jam,kasir,shift,menu,qty,harga,metode_bayar,status\n";
-    const sample =
-      "TRX-00001,2024-10-14,14:02,Siti Rahma,Siang,Citrus Sunrise Smoothie,1,30000,QRIS,sukses\n";
+    const sample = `TRX-00001,${todayWIB()},14:05:00,Rina,Siang,Mango Sky,1,25000,qris,sukses\n`;
     const blob = new Blob(["\uFEFF" + header + sample], {
       type: "text/csv;charset=utf-8;",
     });
@@ -289,80 +443,175 @@ export default function UnggahPage() {
 
   const canSave =
     upload?.status === "verified" &&
+    Boolean(scanResult) &&
     !isSaving &&
     (dateMode === "all" || Boolean(selectedDate));
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!canSave) return;
     setIsSaving(true);
+    setUploadError("");
+    setAiWarning("");
 
-    // TODO: kirim ke backend, mis.
-    // formData.append('file', upload.file);
-    // formData.append('mode', dateMode);
-    // if (dateMode === 'single') formData.append('date', selectedDate);
-    // await api.post('/transactions/upload', formData);
-    setTimeout(() => {
-      const now = new Date();
-      const time = new Intl.DateTimeFormat("id-ID", {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: false,
-        timeZone: "Asia/Jakarta",
-      })
-        .format(now)
-        .replace(/\./g, ":");
+    try {
+      const formData = new FormData();
+      formData.append("file", upload.file);
+      formData.append("mode", dateMode);
+      if (dateMode === "single") {
+        formData.append("date", selectedDate);
+      }
 
-      setHistory((prev) => [
-        {
-          id: Date.now(),
-          fileName: upload.name,
-          fileType: upload.ext,
-          dateKey: dateMode === "single" ? selectedDate : todayWIB(),
-          uploadDate: formatDateID(todayWIB()),
-          uploadTime: `${time} WIB`,
-          cashier: SCAN_RESULT.cashier,
-          shift: "Shift Siang (14–22)",
-          rows: SCAN_RESULT.total,
-          status: "success",
-          anomalies: 0,
-        },
-        ...prev,
-      ]);
+      const res = await api.post("/transactions/upload", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+
+      const { message, warning, data } = res.data;
+      if (warning) {
+        setAiWarning(warning);
+      }
+
       setUpload(null);
+      setScanResult(null);
+      setPage(1);
+      await fetchHistory(1, true);
+
+      const anomalyInfo =
+        data?.upload?.anomalies > 0
+          ? ` (${data.upload.anomalies} anomali ditandai)`
+          : "";
+      showToast(`${message || "Berkas berhasil disimpan"}${anomalyInfo}`);
+    } catch (err) {
+      setUploadError(
+        err.response?.data?.message ||
+          "Gagal menyimpan berkas transaksi ke server."
+      );
+    } finally {
       setIsSaving(false);
-      showToast("Berkas berhasil disimpan & rekap sedang diproses.");
-    }, 900);
+    }
   };
-
-  /* ---------- Riwayat ---------- */
-  const filteredHistory = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return history.filter((item) => {
-      const matchesSearch =
-        !q ||
-        item.fileName.toLowerCase().includes(q) ||
-        item.cashier.toLowerCase().includes(q);
-      const matchesDate = dateFilter === "all" || item.dateKey === dateFilter;
-      const matchesStatus =
-        statusFilter === "all" || item.status === statusFilter;
-      return matchesSearch && matchesDate && matchesStatus;
-    });
-  }, [history, searchQuery, dateFilter, statusFilter]);
-
-  const isFiltering =
-    searchQuery.trim() !== "" || dateFilter !== "all" || statusFilter !== "all";
-  const totalShown = isFiltering
-    ? filteredHistory.length
-    : TOTAL_FILES + (history.length - INITIAL_HISTORY.length);
 
   const handleRefresh = () => {
     setIsRefreshing(true);
-    setTimeout(() => {
-      setIsRefreshing(false);
-      showToast("Riwayat berkas diperbarui.");
-    }, 700);
+    fetchHistory(page, true).then(() => showToast("Riwayat berkas diperbarui."));
   };
+
+    // setUploadError("");
+    // clearInterval(progressTimer.current);
+    // const startedAt = performance.now();
+    // setUpload({
+    //   file,
+    //   name: file.name,
+    //   size: file.size,
+    //   ext,
+    //   status: "uploading",
+    //   progress: 0,
+    //   parseTime: null,
+    // });
+
+    // TODO: ganti simulasi ini dengan request ke backend (multipart/form-data),
+    // mis. api.post('/transactions/validate', formData, { onUploadProgress })
+  //   progressTimer.current = setInterval(() => {
+  //     setUpload((prev) => {
+  //       if (!prev) return prev;
+  //       const next = Math.min(100, prev.progress + 10 + Math.random() * 15);
+  //       if (next >= 100) {
+  //         clearInterval(progressTimer.current);
+  //         return {
+  //           ...prev,
+  //           progress: 100,
+  //           status: "verified",
+  //           parseTime: ((performance.now() - startedAt) / 1000).toFixed(1),
+  //         };
+  //       }
+  //       return { ...prev, progress: next };
+  //     });
+  //   }, 120);
+  // };
+
+  // const handleInputChange = (e) => {
+  //   handleFile(e.target.files?.[0]);
+  //   e.target.value = ""; // izinkan memilih berkas yang sama lagi
+  // };
+
+  // const handleDrop = (e) => {
+  //   e.preventDefault();
+  //   setIsDragging(false);
+  //   handleFile(e.dataTransfer.files?.[0]);
+  // };
+
+  // const openFilePicker = () => fileInputRef.current?.click();
+
+  // const handleReplaceFile = () => {
+  //   clearInterval(progressTimer.current);
+  //   setUpload(null);
+  //   setUploadError("");
+  //   openFilePicker();
+  // };
+
+  // const handleDownloadTemplate = () => {
+  //   const header =
+  //     "no_struk,tanggal,jam,kasir,shift,menu,qty,harga,metode_bayar,status\n";
+  //   const sample =
+  //     "TRX-00001,2024-10-14,14:02,Siti Rahma,Siang,Citrus Sunrise Smoothie,1,30000,QRIS,sukses\n";
+  //   const blob = new Blob(["\uFEFF" + header + sample], {
+  //     type: "text/csv;charset=utf-8;",
+  //   });
+  //   const url = URL.createObjectURL(blob);
+  //   const a = document.createElement("a");
+  //   a.href = url;
+  //   a.download = "template_transaksi_kasirq.csv";
+  //   a.click();
+  //   URL.revokeObjectURL(url);
+  // };
+
+  // const canSave =
+  //   upload?.status === "verified" &&
+  //   !isSaving &&
+  //   (dateMode === "all" || Boolean(selectedDate));
+
+  // const handleSave = () => {
+  //   if (!canSave) return;
+  //   setIsSaving(true);
+
+  // /* ---------- Riwayat ---------- */
+  // const filteredHistory = useMemo(() => {
+  //   const q = searchQuery.trim().toLowerCase();
+  //   return history.filter((item) => {
+  //     const matchesSearch =
+  //       !q ||
+  //       item.fileName.toLowerCase().includes(q) ||
+  //       item.cashier.toLowerCase().includes(q);
+  //     const matchesDate = dateFilter === "all" || item.dateKey === dateFilter;
+  //     const matchesStatus =
+  //       statusFilter === "all" || item.status === statusFilter;
+  //     return matchesSearch && matchesDate && matchesStatus;
+  //   });
+  // }, [history, searchQuery, dateFilter, statusFilter]);
+
+  // const isFiltering =
+  //   searchQuery.trim() !== "" || dateFilter !== "all" || statusFilter !== "all";
+  // const totalShown = isFiltering
+  //   ? filteredHistory.length
+  //   : TOTAL_FILES + (history.length - INITIAL_HISTORY.length);
+
+  // const handleRefresh = () => {
+  //   setIsRefreshing(true);
+  //   setTimeout(() => {
+  //     setIsRefreshing(false);
+  //     showToast("Riwayat berkas diperbarui.");
+  //   }, 700);
+  // };
+
+  // hitung riwayat metode bayar & void dari scanResult backend 
+  const summary = scanResult?.summary || scanResult || null;
+  const methodCards = Array.isArray(summary?.methods)
+  ? summary.methods
+  : [
+      { key: "tunai", label: "TUNAI", count: 0, value: 0 },
+      { key: "qris", label: "QRIS", count: 0, value: 0 },
+      { key: "debit", label: "DEBIT", count: 0, value: 0 },
+    ];
+const voidReceipts = summary?.voids || [];
 
   /* ============================ RENDER ============================ */
   return (
@@ -372,6 +621,25 @@ export default function UnggahPage() {
 
       <div className="flex-1 pl-60 pt-14 flex flex-col min-h-screen min-w-0">
         <main className="p-6 max-w-[1600px] w-full mx-auto space-y-6">
+          {/* Banner peringatan jika layanan AI tidak aktif (Graceful Fallback) */}
+          {aiWarning && (
+            <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-medium">
+              <div className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-[18px] text-amber-600">
+                  warning
+                </span>
+                <span>{aiWarning}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAiWarning("")}
+                className="text-amber-700 hover:text-amber-950 font-bold"
+              >
+                Tutup
+              </button>
+            </div>
+          )}
+
           {/* ===== 1. Pemilih Tanggal Transaksi yang Diproses ===== */}
           <section className="bg-white p-6 rounded-xl shadow-sm border border-slate-200/60 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -391,9 +659,6 @@ export default function UnggahPage() {
                   </p>
                 </div>
               </div>
-              <span className="self-start px-3 py-1 rounded-lg bg-[#ffdbca] text-[#783200] text-[11px] font-bold whitespace-nowrap">
-                Perlindungan Rekapitulasi
-              </span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -412,16 +677,13 @@ export default function UnggahPage() {
                       name="dateMode"
                       value="single"
                       checked={dateMode === "single"}
-                      onChange={() => setDateMode("single")}
+                      onChange={() => handleChangeDateMode("single")}
                       className="w-4 h-4 accent-[#9d4300]"
                     />
                     <span className="text-sm font-semibold text-[#0b1c30]">
                       Hanya Tanggal Tertentu
                     </span>
                   </div>
-                  <span className="px-2.5 py-0.5 rounded bg-[#6ffbbe] text-[#002113] text-[10px] font-bold uppercase tracking-wide">
-                    Rekomendasi
-                  </span>
                 </div>
                 <p className="text-xs text-[#584237] mt-3 max-w-sm leading-relaxed">
                   Hanya memproses transaksi pada shift hari ini dan mengabaikan
@@ -440,12 +702,12 @@ export default function UnggahPage() {
                       type="date"
                       value={selectedDate}
                       disabled={dateMode !== "single"}
-                      onChange={(e) => setSelectedDate(e.target.value)}
+                      onChange={(e) => handleChangeSelectedDate(e.target.value)}
                       className="font-mono-num text-xs font-semibold text-[#0b1c30] bg-transparent outline-none disabled:cursor-not-allowed"
                     />
                   </div>
                   <span className="text-xs text-[#584237]">
-                    Shift Siang (14:00 - 22:00 WIB)
+                    {formatDateID(selectedDate)}
                   </span>
                 </div>
               </label>
@@ -465,7 +727,7 @@ export default function UnggahPage() {
                       name="dateMode"
                       value="all"
                       checked={dateMode === "all"}
-                      onChange={() => setDateMode("all")}
+                      onChange={() => handleChangeDateMode("all")}
                       className="w-4 h-4 accent-[#9d4300]"
                     />
                     <span className="text-sm font-semibold text-[#0b1c30]">
@@ -582,10 +844,6 @@ export default function UnggahPage() {
                 </h3>
                 <p className="text-sm text-[#584237] mt-1 leading-relaxed">
                   Atau klik area ini untuk memilih file database
-                  <br />
-                  <span className="font-mono-num font-bold text-[#9d4300]">
-                    kasirq_pos.db
-                  </span>{" "}
                   langsung dari tablet kasir.
                 </p>
 
@@ -691,7 +949,11 @@ export default function UnggahPage() {
                   disabled={!canSave}
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#f97316] text-white text-xs font-semibold shadow-md shadow-orange-500/20 hover:opacity-95 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none"
                 >
-                  <span className="material-symbols-outlined text-[18px]">
+                  <span
+                    className={`material-symbols-outlined text-[18px] ${
+                      isSaving ? "animate-spin" : ""
+                    }`}
+                  >
                     {isSaving ? "progress_activity" : "save"}
                   </span>
                   {isSaving ? "Memproses..." : "Simpan & Proses Rekap"}
@@ -710,7 +972,7 @@ export default function UnggahPage() {
                 </h2>
               </div>
 
-              {upload?.status === "verified" ? (
+              {upload?.status === "verified" && summary ? (
                 <>
                   <div className="rounded-xl bg-[#eff4ff] p-4 flex items-center justify-between gap-3">
                     <div>
@@ -718,12 +980,12 @@ export default function UnggahPage() {
                         Transaksi Terdeteksi
                       </span>
                       <p className="font-mono-num text-5xl font-extrabold text-[#9d4300] leading-tight mt-1">
-                        {SCAN_RESULT.total}
+                        {summary.total ?? 0}
                       </p>
                       <p className="text-xs text-[#584237]">
                         Total Nilai:{" "}
                         <span className="font-mono-num font-bold text-[#0b1c30]">
-                          {SCAN_RESULT.totalValue}
+                          {formatRupiah(summary.totalValue)}
                         </span>
                       </p>
                     </div>
@@ -743,20 +1005,10 @@ export default function UnggahPage() {
                     </span>
                     <span className="font-mono-num font-semibold text-[#0b1c30] text-right">
                       {dateMode === "single"
-                        ? `${formatDateID(selectedDate)} (${SCAN_RESULT.timeRange})`
-                        : "Seluruh arsip database"}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-3 text-xs">
-                    <span className="flex items-center gap-2 text-[#584237]">
-                      <span className="material-symbols-outlined text-[16px] text-[#9d4300]">
-                        badge
-                      </span>
-                      Kasir &amp; Shift
-                    </span>
-                    <span className="font-semibold text-[#0b1c30]">
-                      {SCAN_RESULT.cashier} • {SCAN_RESULT.shift}
+                        ? `${formatDateID(selectedDate)}${
+                            summary.timeRange ? ` (${summary.timeRange})` : ""
+                          }`
+                        : summary.dateRange || "Seluruh arsip berkas"}
                     </span>
                   </div>
 
@@ -768,7 +1020,7 @@ export default function UnggahPage() {
                       Metode Pembayaran Terbaca
                     </div>
                     <div className="grid grid-cols-3 gap-2">
-                      {SCAN_RESULT.methods.map((m) => (
+                      {methodCards.map((m) => (
                         <div
                           key={m.key}
                           className="rounded-lg bg-[#eff4ff] px-2 py-2.5 text-center"
@@ -780,45 +1032,54 @@ export default function UnggahPage() {
                             {m.count}
                           </p>
                           <p className="font-mono-num text-[10px] text-[#584237] mt-0.5">
-                            {m.value}
+                            {formatRupiah(m.value)}
                           </p>
                         </div>
                       ))}
                     </div>
                   </div>
 
-                  {SCAN_RESULT.voids.length > 0 && (
+                  {scanResult.skippedOtherDates > 0 && (
+                    <p className="text-[11px] text-[#584237] bg-[#eff4ff] px-3 py-2 rounded-lg">
+                      {scanResult.skippedOtherDates} transaksi di luar tanggal{" "}
+                      <strong>{formatDateID(selectedDate)}</strong> dilewati.
+                    </p>
+                  )}
+
+                  {scanResult.anomalyCount > 0 && (
+                    <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[#ffdad6]/70 text-[#93000a]">
+                      <span className="material-symbols-outlined text-[18px] mt-0.5">
+                        warning
+                      </span>
+                      <div className="text-xs leading-relaxed">
+                        <p className="font-bold">
+                          {scanResult.anomalyCount} Ketidaksesuaian Awal
+                          Terdeteksi
+                        </p>
+                        <p className="mt-0.5">
+                          Pemeriksaan lanjutan AI akan dijalankan saat tombol{" "}
+                          <strong>Simpan &amp; Proses Rekap</strong> ditekan.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {voidReceipts.length > 0 && (
                     <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-[#dbe8ff] text-[#0b1c30]">
                       <span className="material-symbols-outlined text-[18px] text-[#f97316] mt-0.5">
                         info
                       </span>
                       <div className="text-xs leading-relaxed">
                         <p className="font-bold">
-                          {SCAN_RESULT.voids.length} Pembatalan (Void)
-                          Terdeteksi
+                          {voidReceipts.length} Pembatalan (Void) Terdeteksi
                         </p>
                         <p className="text-[#584237] mt-0.5">
-                          Nomor Struk {SCAN_RESULT.voids.join(" dan ")} telah
-                          ditandai untuk tinjauan audit kasir.
+                          Nomor Struk {voidReceipts.join(", ")} ditandai untuk
+                          tinjauan audit kasir.
                         </p>
                       </div>
                     </div>
                   )}
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      showToast(
-                        `Pratinjau ${SCAN_RESULT.total} struk belum tersedia.`,
-                      )
-                    }
-                    className="mt-auto pt-2 inline-flex items-center gap-1 text-xs font-semibold text-[#9d4300] hover:underline self-start"
-                  >
-                    Pratinjau {SCAN_RESULT.total} Struk
-                    <span className="material-symbols-outlined text-[16px]">
-                      arrow_forward
-                    </span>
-                  </button>
                 </>
               ) : (
                 <div className="flex-1 rounded-xl bg-[#eff4ff] p-6 flex flex-col items-center justify-center text-center gap-2 min-h-[260px]">
@@ -831,7 +1092,7 @@ export default function UnggahPage() {
                   <p className="text-xs text-[#584237] max-w-[220px]">
                     {upload
                       ? "Mohon tunggu, struktur tabel POS sedang diverifikasi."
-                      : "Ringkasan transaksi, kasir, dan metode pembayaran akan tampil setelah berkas diunggah."}
+                      : "Ringkasan transaksi akan tampil setelah berkas diunggah."}
                   </p>
                 </div>
               )}
@@ -859,16 +1120,38 @@ export default function UnggahPage() {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Cari nama berkas, kasir..."
+                    placeholder="Cari nama berkas"
                     className="w-56 pl-9 pr-3 py-2.5 rounded-xl bg-[#eff4ff] text-xs text-[#0b1c30] placeholder:text-[#584237]/70 outline-none focus:ring-2 focus:ring-[#f97316]/30"
                   />
                 </div>
 
-                <div className="relative">
-                  <span className="material-symbols-outlined text-[18px] text-[#584237] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                {/* filter tanggal */}
+                <div className="flex items-center bg-[#eff4ff] rounded-xl px-3 py-2.5 focus-within:ring-2 focus-within:ring-[#f97316]/30">
+                  <span className="material-symbols-outlined text-[18px] text-[#584237] mr-2 pointer-events-none shrink-0">
                     calendar_today
                   </span>
-                  <select
+                  <input
+                    type="date"
+                    value={dateFilter === "all" ? "" : dateFilter}
+                    onChange={(e) => setDateFilter(e.target.value)}
+                    title="Filter berdasarkan tanggal"
+                    className="font-mono-num text-xs text-[#0b1c30] bg-transparent outline-none cursor-pointer"
+                  />
+                  {dateFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setDateFilter("")}
+                      title="Hapus filter tanggal"
+                      className="ml-1.5 text-[#584237] hover:text-[#0b1c30]"
+                    >
+                      <span className="material-symbols-outlined text-[15px]">
+                        close
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                  {/* <select
                     value={dateFilter}
                     onChange={(e) => setDateFilter(e.target.value)}
                     className="appearance-none pl-9 pr-8 py-2.5 rounded-xl bg-[#eff4ff] text-xs text-[#0b1c30] outline-none focus:ring-2 focus:ring-[#f97316]/30 cursor-pointer"
@@ -882,7 +1165,7 @@ export default function UnggahPage() {
                   <span className="material-symbols-outlined text-[16px] text-[#584237] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
                     expand_more
                   </span>
-                </div>
+                </div> */}
 
                 <div className="relative">
                   <span className="material-symbols-outlined text-[18px] text-[#584237] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">
@@ -922,37 +1205,53 @@ export default function UnggahPage() {
             </div>
 
             <div className="overflow-x-auto mt-5">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full table-auto text-left border-collapse">
                 <thead>
                   <tr className="bg-[#eff4ff] text-[#584237] text-[11px] font-bold uppercase tracking-wider">
-                    <th className="py-3 px-5 rounded-l-xl">
-                      Nama Berkas &amp; Format
+                    <th className="py-3 px-4 text-center rounded-l-xl">
+                      Nama Berkas 
                     </th>
                     <th className="py-3 px-4">Waktu Unggah</th>
-                    <th className="py-3 px-4">Kasir / Shift</th>
                     <th className="py-3 px-4 text-center">Jumlah Transaksi</th>
-                    <th className="py-3 px-4">Status Validasi</th>
-                    <th className="py-3 px-5 text-center rounded-r-xl">
+                    <th className="py-3 px-4 text-center">Status Validasi</th>
+                    <th className="py-3 px-4 text-center rounded-r-xl">
                       Aksi Rekonsiliasi
                     </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#eff4ff] text-sm">
-                  {filteredHistory.length === 0 && (
+                  {isLoadingHistory && (
                     <tr>
                       <td
-                        colSpan={6}
+                        colSpan={5}
                         className="py-12 text-center text-xs text-[#584237]"
                       >
-                        Tidak ada berkas yang cocok dengan filter.
+                        Memuat riwayat berkas terunggah...
                       </td>
                     </tr>
                   )}
 
-                  {filteredHistory.map((item) => {
-                    const meta =
-                      FILE_TYPE_META[item.fileType] || FILE_TYPE_META.csv;
-                    const style = STATUS_STYLE[item.status];
+                  {!isLoadingHistory && history.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={5}
+                        className="py-12 text-center text-xs text-[#584237]"
+                      >
+                        Belum ada berkas transaksi yang diunggah atau cocok
+                        dengan filter.
+                      </td>
+                    </tr>
+                  )}
+
+                  {!isLoadingHistory &&
+                    history.map((item) => {
+                      const meta =
+                        FILE_TYPE_META[item.fileType] || FILE_TYPE_META.csv;
+                      const style =
+                        STATUS_STYLE[item.status] || STATUS_STYLE.success;
+                      const uploaded = formatTimestampWIB(
+                        item.uploadedAt || item.uploaded_at || item.created_at
+                      );
                     return (
                       <tr
                         key={item.id}
@@ -975,19 +1274,10 @@ export default function UnggahPage() {
 
                         <td className="py-5 px-4 font-mono-num text-xs leading-relaxed">
                           <span className="block font-bold text-[#0b1c30]">
-                            {item.uploadDate}
+                            {uploaded.date}
                           </span>
                           <span className="block text-[#584237]">
-                            {item.uploadTime}
-                          </span>
-                        </td>
-
-                        <td className="py-5 px-4 text-xs leading-relaxed">
-                          <span className="block font-medium text-[#0b1c30]">
-                            {item.cashier}
-                          </span>
-                          <span className="block text-[#584237]">
-                            {item.shift}
+                            {uploaded.time}
                           </span>
                         </td>
 
@@ -995,7 +1285,7 @@ export default function UnggahPage() {
                           {item.rows} transaksi
                         </td>
 
-                        <td className="py-5 px-4">
+                        <td className="py-5 px-4 text-center whitespace-nowrap">
                           <span
                             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-wide ${style.cls}`}
                           >
@@ -1012,16 +1302,12 @@ export default function UnggahPage() {
                           </span>
                         </td>
 
-                        <td className="py-5 px-5">
+                        <td className="py-5 px-5 text-center whitespace-nowrap">
                           <div className="flex items-center justify-center gap-2">
                             {item.status === "anomaly" ? (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  showToast(
-                                    `Membuka ${item.anomalies} anomali untuk diperbaiki.`,
-                                  )
-                                }
+                                onClick={() => handleOpenUploadDetail(item, "fix")}
                                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#ba1a1a] text-white text-[11px] font-semibold hover:opacity-90 transition-opacity"
                               >
                                 <span className="material-symbols-outlined text-[16px]">
@@ -1032,9 +1318,7 @@ export default function UnggahPage() {
                             ) : (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  showToast(`Membuka data ${item.fileName}`)
-                                }
+                                onClick={() => handleOpenUploadDetail(item, "view")}
                                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#dbe8ff] text-[#0b1c30] text-[11px] font-semibold hover:bg-[#c9dcff] transition-colors"
                               >
                                 <span className="material-symbols-outlined text-[16px]">
@@ -1069,12 +1353,12 @@ export default function UnggahPage() {
             {/* Footer: ringkasan + paginasi */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mt-5 pt-4">
               <p className="text-xs text-[#584237]">
-                Menampilkan {filteredHistory.length} dari {totalShown} berkas
-                tersinkronisasi bulan Oktober 2024
+                Menampilkan {history.length} dari {pagination.totalItems} berkas
+                tersinkronisasi
               </p>
               <div className="flex items-center gap-3">
                 <span className="font-mono-num text-[11px] text-[#584237]">
-                  Halaman {page} dari {TOTAL_PAGES}
+                  Halaman {pagination.page} dari {pagination.totalPages}
                 </span>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -1089,8 +1373,8 @@ export default function UnggahPage() {
                   </button>
                   <button
                     type="button"
-                    disabled={page >= TOTAL_PAGES}
-                    onClick={() => setPage((p) => Math.min(TOTAL_PAGES, p + 1))}
+                    disabled={page >= pagination.totalPages}
+                    onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
                     className="w-8 h-8 rounded-lg border border-slate-200 bg-white flex items-center justify-center text-[#0b1c30] hover:bg-[#eff4ff] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <span className="material-symbols-outlined text-[18px]">
@@ -1114,6 +1398,88 @@ export default function UnggahPage() {
         </div>
       )}
 
+      {/* modal detail transaksi */}
+      {detailModal.open && (
+  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+    <div className="w-full max-w-4xl max-h-[85vh] overflow-hidden rounded-2xl bg-white shadow-xl flex flex-col">
+      <div className="flex items-center justify-between border-b border-[#eff4ff] px-6 py-4">
+        <div>
+          <h3 className="text-base font-bold text-[#0b1c30]">
+            {detailModal.mode === "fix"
+              ? `Daftar Anomali — ${detailModal.upload?.fileName}`
+              : `Detail Transaksi — ${detailModal.upload?.fileName}`}
+          </h3>
+          <p className="text-xs text-[#584237]">
+            Menampilkan {detailModal.transactions.length} transaksi
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setDetailModal((prev) => ({ ...prev, open: false }))}
+          className="rounded-lg px-3 py-1.5 text-xs font-semibold text-[#584237] hover:bg-[#eff4ff]"
+        >
+          Tutup
+        </button>
+      </div>
+
+      <div className="overflow-y-auto p-6">
+        {detailModal.loading ? (
+          <p className="py-8 text-center text-xs text-[#584237]">
+            Memuat data transaksi...
+          </p>
+        ) : detailModal.transactions.length === 0 ? (
+          <p className="py-8 text-center text-xs text-[#584237]">
+            Tidak ada data transaksi untuk ditampilkan.
+          </p>
+        ) : (
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-[#eff4ff] text-[#584237] uppercase">
+                <th className="py-2.5 px-3">Invoice</th>
+                <th className="py-2.5 px-3">Tanggal</th>
+                <th className="py-2.5 px-3">Produk (Qty)</th>
+                <th className="py-2.5 px-3">Metode Bayar</th>
+                <th className="py-2.5 px-3 text-right">Total</th>
+                {detailModal.mode === "fix" && (
+                  <th className="py-2.5 px-3">Keterangan Anomali</th>
+                )}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#eff4ff]">
+              {detailModal.transactions.map((trx) => (
+                <tr key={trx.id}>
+                  <td className="py-2.5 px-3 font-mono-num font-semibold">
+                    {trx.invoice}
+                  </td>
+                  <td className="py-2.5 px-3 font-mono-num">
+                    {trx.tanggal} {trx.waktu}
+                  </td>
+                  <td className="py-2.5 px-3">
+                    {trx.items?.length
+                      ? trx.items
+                          .map((it) => `${it.produk} (${it.qty}x @${it.harga})`)
+                          .join(", ")
+                      : "-"}
+                  </td>
+                  <td className="py-2.5 px-3">{trx.metode_bayar}</td>
+                  <td className="py-2.5 px-3 text-right font-mono-num font-bold">
+                    Rp {Number(trx.total).toLocaleString("id-ID")}
+                  </td>
+                  {detailModal.mode === "fix" && (
+                    <td className="py-2.5 px-3 text-[#ba1a1a] font-medium">
+                      {trx.anomalyNote || trx.anomalyType || "Terdeteksi anomali"}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  </div>
+)}
+
       {/* Modal Panduan Singkat */}
       {isGuideOpen && (
         <div
@@ -1136,7 +1502,7 @@ export default function UnggahPage() {
                     Panduan Singkat Unggah Transaksi
                   </h3>
                   <p className="text-xs text-[#584237]">
-                    3 langkah mengunggah data kasir Sun Orange
+                    3 langkah mengunggah data transaksi Sun Orange Caravan
                   </p>
                 </div>
               </div>
