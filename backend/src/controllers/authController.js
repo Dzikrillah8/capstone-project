@@ -2,6 +2,7 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const Joi = require('joi');
 const pool = require('../config/db');
+const { recordAuditLog } = require('../services/auditLogger');
 
 const loginSchema = Joi.object({
   identifier: Joi.string().trim().required().messages({
@@ -73,6 +74,17 @@ const login = async (req, res) => {
     // cek kecocokan tab role (owner & staf)
     if (role && user.role !== role) {
       const targetTab = user.role === 'owner' ? 'Owner' : 'Staf';
+
+          // Ketika password salah (penting untuk audit keamanan / deteksi brute-force):
+      await recordAuditLog({
+        req,
+        actor: { id: user?.id || null, name: identifier, role: user?.role || "unknown" },
+        action: "LOGIN_FAILED",
+        entityType: "AUTH",
+        entityId: user?.id || identifier,
+        description: `Percobaan login gagal untuk akun "${identifier}".`,
+      });
+
       return res.status(403).json({
         status: 'fail',
         errorCode: 'ROLE_MISMATCH',
@@ -86,6 +98,16 @@ const login = async (req, res) => {
       process.env.ACCESS_TOKEN_KEY,
       { expiresIn: Number(process.env.ACCESS_TOKEN_AGE) || 43200 }
     );
+
+    // Ketika login berhasil:
+    await recordAuditLog({
+      req,
+      actor: user,
+      action: "LOGIN_SUCCESS",
+      entityType: "AUTH",
+      entityId: user.id,
+      description: `${user.name} (${user.role}) berhasil login ke sistem.`,
+    });
 
     return res.status(200).json({
       status: 'success',

@@ -12,6 +12,7 @@ const {
   summarize,
 } = require("../services/transactionNormalizer");
 const { detectTransactionAnomalies } = require('../services/aiClient');
+const { recordAuditLog } = require("../services/auditLogger");
 
 const MAX_ROWS = 100000;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -351,6 +352,28 @@ const uploadTransactions = async (req, res) => {
         status,
       ],
     );
+
+    await recordAuditLog({
+      req,
+      action: "UPLOAD_POS",
+      entityType: "UPLOAD",
+      entityId: uploadId,
+      description: `${req.user.name} mengunggah berkas POS "${file.name}" (${summary.total} transaksi valid, ${combinedAnomalies.length} perlu diperiksa).`,
+      newData: {
+        upload_id: uploadId,
+        file_name: file.name,
+        date_mode: mode,
+        target_date: date,
+        total_transactions: summary.total,
+        total_value: summary.totalValue,
+        anomaly_count: combinedAnomalies.length,
+        duplicates_skipped: duplicatesSkipped,
+        uploaded_by: req.user.name,
+        uploaded_at: new Date().toISOString(),
+      },
+    });
+
+    await client.query("COMMIT");
 
     await client.query("COMMIT");
 

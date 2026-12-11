@@ -20,6 +20,8 @@ function getInitials(name = '') {
     );
 }
 
+const PASSWORD_REGEX = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
+
 function evaluatePasswordStrength(pwd) {
     if (!pwd) {
     return {
@@ -73,6 +75,34 @@ const [isLoadingList, setIsLoadingList] = useState(false);
 const [searchQuery, setSearchQuery] = useState('');
 const [isGuideOpen, setIsGuideOpen] = useState(false);
 
+// State edit profil & keamanan akun sendiri ('name' | 'email' | 'password' | null)
+  const [activeProfileEdit, setActiveProfileEdit] = useState(null);
+  const [profileForm, setProfileForm] = useState({
+    name: '',
+    email: '',
+    currentPassword: '',
+    newPassword: '',
+    confirmPassword: '',
+  });
+  const [profileError, setProfileError] = useState('');
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+
+  const openProfileSection = (section) => {
+    setActiveProfileEdit(section);
+    setProfileError('');
+    setProfileForm({
+      name: currentUser.name || '',
+      email: currentUser.email || '',
+      currentPassword: '',
+      newPassword: '',
+      confirmPassword: '',
+    });
+  };
+
+// state pesan sukses
+const [successMsg, setSuccessMsg] = useState("");
+const [errorMsg, setErrorMsg] = useState("");
+
   // State Modal Tambah staf Baru
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isSubmittingAdd, setIsSubmittingAdd] = useState(false);
@@ -99,6 +129,7 @@ const [editForm, setEditForm] = useState({
   const [passwordTarget, setPasswordTarget] = useState(null); // { id, name, email }
   const [isSubmittingPwd, setIsSubmittingPwd] = useState(false);
   const [passwordForm, setPasswordForm] = useState({
+    name:'',
     email: '',
     currentPassword: '',
     newPassword: '',
@@ -122,7 +153,7 @@ const [editForm, setEditForm] = useState({
     setToastMessage(msg);
     setTimeout(() => {
       setToastMessage('');
-    }, 3200);
+    }, 5000);
   };
 
   // Ambil daftar staf dari backend jika yang login adalah Owner
@@ -148,6 +179,7 @@ const [editForm, setEditForm] = useState({
   const openPasswordModal = (target) => {
     setPasswordTarget(target);
     setPasswordForm({
+      name: target.name || '',
       email: target.email || '',
       currentPassword: '',
       newPassword: '',
@@ -172,9 +204,88 @@ const [editForm, setEditForm] = useState({
     );
   }, [employees, searchQuery]);
 
+  // PATCH /users/:id/password
+  const handleSaveProfileSection = async (e) => {
+    e.preventDefault();
+    setProfileError('');
+
+    const payload = {};
+
+    if (activeProfileEdit === 'name') {
+      if (!profileForm.name.trim() || profileForm.name.trim().length < 2) {
+        setProfileError('Nama minimal 2 karakter.');
+        return;
+      }
+      payload.name = profileForm.name.trim();
+    }
+
+    if (activeProfileEdit === 'email') {
+      if (!profileForm.email.trim()) {
+        setProfileError('Email baru wajib diisi.');
+        return;
+      }
+      if (!profileForm.currentPassword) {
+        setProfileError('Masukkan kata sandi saat ini untuk verifikasi.');
+        return;
+      }
+      payload.email = profileForm.email.trim();
+      payload.currentPassword = profileForm.currentPassword;
+    }
+
+    if (activeProfileEdit === 'password') {
+      if (!profileForm.currentPassword) {
+        setProfileError('Masukkan kata sandi saat ini.');
+        return;
+      }
+      if (!PASSWORD_REGEX.test(profileForm.newPassword)) {
+        setProfileError(
+          'Kata sandi baru minimal 8 karakter kombinasi huruf dan angka.'
+        );
+        return;
+      }
+      if (profileForm.newPassword !== profileForm.confirmPassword) {
+        setProfileError('Konfirmasi kata sandi baru tidak cocok.');
+        return;
+      }
+      payload.currentPassword = profileForm.currentPassword;
+      payload.newPassword = profileForm.newPassword;
+    }
+
+    setIsSavingProfile(true);
+    try {
+      const response = await api.patch(
+        `/users/${currentUser.id}/password`,
+        payload
+      );
+
+      const updatedUser = {
+        ...currentUser,
+        name: response.data.data?.name || currentUser.name,
+        email: response.data.data?.email || currentUser.email,
+      };
+      localStorage.setItem('user', JSON.stringify(updatedUser));
+      setCurrentUser(updatedUser);
+
+      showToast(response.data?.message || 'Perubahan akun berhasil disimpan.');
+      setActiveProfileEdit(null);
+    } catch (err) {
+      setProfileError(
+        err.response?.data?.message || 'Gagal menyimpan perubahan akun.'
+      );
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
+
   // POST /api/v1/users -> Tambah akun staf baru ke PostgreSQL
   const handleAddEmployeeSubmit = async (e) => {
     e.preventDefault();
+    if (!PASSWORD_REGEX.test(newEmployee.password)) {
+      setAddError(
+        'Kata sandi awal harus minimal 8 karakter kombinasi huruf dan angka.'
+      );
+      return;
+    }
     setIsSubmittingAdd(true);
     setAddError('');
 
@@ -247,13 +358,35 @@ const handleEditEmployeeSubmit = async (e) => {
 
   // PATCH /api/v1/users/:id/password -> Perbarui email & kata sandi di PostgreSQL
   const handlePasswordSubmit = async (e) => {
-    e.preventDefault();
-    if (passwordForm.newPassword.length < 8) {
-      setPasswordError('Kata sandi baru harus minimal 8 karakter.');
+    const isChangingPwd = passwordForm.newPassword.length > 0;
+    const isChangingEmail =
+      passwordForm.email.trim().toLowerCase() !==
+      (passwordTarget.email || '').toLowerCase();
+    const isChangingName =
+      passwordForm.name.trim() !== (passwordTarget.name || '');
+
+    if (!isChangingName && !isChangingEmail && !isChangingPwd) {
+      setPasswordError('Belum ada perubahan yang dilakukan.');
       return;
     }
-    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
-      setPasswordError('Konfirmasi kata sandi baru tidak cocok.');
+
+    if (isChangingPwd) {
+      if (!PASSWORD_REGEX.test(passwordForm.newPassword)) {
+        setPasswordError(
+          'Kata sandi baru harus minimal 8 karakter kombinasi huruf dan angka.'
+        );
+        return;
+      }
+      if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+        setPasswordError('Konfirmasi kata sandi baru tidak cocok.');
+        return;
+      }
+    }
+
+    if (isEditingSelf && (isChangingEmail || isChangingPwd) && !passwordForm.currentPassword) {
+      setPasswordError(
+        'Masukkan kata sandi saat ini untuk mengubah email atau kata sandi.'
+      );
       return;
     }
 
@@ -264,33 +397,43 @@ const handleEditEmployeeSubmit = async (e) => {
       const response = await api.patch(
         `/users/${passwordTarget.id}/password`,
         {
+          name: passwordForm.name,
           email: passwordForm.email,
           currentPassword: passwordForm.currentPassword,
           newPassword: passwordForm.newPassword,
         }
       );
 
+      const updatedName = response.data.data?.name || passwordForm.name;
       const updatedEmail = response.data.data?.email || passwordForm.email;
 
       if (passwordTarget.id === currentUser.id) {
-        const updatedUser = { ...currentUser, email: updatedEmail };
+        const updatedUser = { 
+          ...currentUser, 
+          name: updatedName,
+          email: updatedEmail,
+        };
         localStorage.setItem('user', JSON.stringify(updatedUser));
         setCurrentUser(updatedUser);
       } else {
         setEmployees((prev) =>
           prev.map((emp) =>
-            emp.id === passwordTarget.id ? { ...emp, email: updatedEmail } : emp
+            emp.id === passwordTarget.id 
+        ? { ...emp, name: updatedName, email: updatedEmail } 
+        : emp
           )
         );
       }
 
+      // Menampilkan pesan langsung dari backend (termasuk info notifikasi email terkirim)
       showToast(
-        `Kata sandi dan email untuk ${passwordTarget.name} berhasil diperbarui.`
+        response.data?.message ||
+          `Profil dan keamanan akun ${updatedName} berhasil diperbarui.`
       );
       setPasswordTarget(null);
     } catch (err) {
       setPasswordError(
-        err.response?.data?.message || 'Gagal memperbarui kata sandi.'
+        err.response?.data?.message || 'Gagal memperbarui profil.'
       );
     } finally {
       setIsSubmittingPwd(false);
@@ -512,58 +655,301 @@ const handleEditEmployeeSubmit = async (e) => {
             <div
               className={`${
                 isOwner ? 'lg:col-span-4' : 'lg:col-span-6 lg:col-start-4'
-              } space-y-6`}
+              }`}
             >
-              <section className="bg-white rounded-xl shadow-sm border border-[#e0c0b1]/40 p-6">
-                <div className="flex items-center justify-between mb-4">
+              <section className="bg-white rounded-xl shadow-sm border border-[#e0c0b1]/40 overflow-hidden">
+                {/* Header Kartu */}
+                <div className="p-6 border-b border-[#e5eeff]">
                   <h2 className="text-base font-bold text-[#0b1c30]">
                     {isOwner
                       ? 'Profil & Keamanan Owner'
                       : 'Profil & Keamanan Akun'}
                   </h2>
+                  <p className="text-xs text-[#584237] mt-0.5">
+                    Pilih bagian informasi akun yang ingin Anda perbarui.
+                  </p>
                 </div>
 
-                <div className="flex items-center gap-4 p-4 rounded-xl bg-[#eff4ff]/70 mb-2">
-                  <div className="w-14 h-14 rounded-full bg-[#ffdbca] text-[#783200] font-bold text-lg flex items-center justify-center ring-2 ring-[#f97316]/40 shrink-0">
-                    {getInitials(currentUser.name)}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-base font-bold text-[#0b1c30] truncate">
-                      {currentUser.name || 'Owner Sun Orange Caravan'}
-                    </p>
-                    <p className="text-xs text-[#584237] truncate">
-                      {currentUser.email || currentUser.username}
-                    </p>
+                {/* Ringkasan Avatar */}
+                <div className="p-6 pb-4">
+                  <div className="flex items-center gap-4 p-4 rounded-xl bg-[#eff4ff]/70">
+                    <div className="w-12 h-12 rounded-full bg-[#ffdbca] text-[#783200] font-bold text-base flex items-center justify-center ring-2 ring-[#f97316]/40 shrink-0">
+                      {getInitials(currentUser.name)}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#0b1c30] truncate">
+                        {currentUser.name || 'Owner Sun Orange Caravan'}
+                      </p>
+                      <p className="text-xs text-[#584237] truncate">
+                        {currentUser.email || currentUser.username}
+                      </p>
+                    </div>
                   </div>
                 </div>
-              </section>
 
-              <section className="bg-white rounded-xl shadow-sm border border-[#e0c0b1]/40 p-6">
-                <div className="flex items-center gap-2 mb-3">
-                  <span className="material-symbols-outlined text-[#9d4300] text-[22px]">
-                    lock_reset
-                  </span>
-                  <h2 className="text-base font-bold text-[#0b1c30]">
-                    {isOwner ? 'Keamanan Akun Owner' : 'Keamanan Akun Saya'}
-                  </h2>
+                {/* Daftar Baris Pengaturan (Nama, Email, Kata Sandi) */}
+                <div className="divide-y divide-[#e5eeff] px-6 pb-4">
+                  {/* BARIS 1: NAMA LENGKAP */}
+                  <div className="py-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-[#584237]">
+                          Nama Lengkap
+                        </p>
+                        <p className="text-sm font-semibold text-[#0b1c30] truncate mt-0.5">
+                          {currentUser.name || '-'}
+                        </p>
+                      </div>
+                      {activeProfileEdit !== 'name' && (
+                        <button
+                          type="button"
+                          onClick={() => openProfileSection('name')}
+                          className="px-3 py-1.5 rounded-lg border border-[#e0c0b1]/70 text-xs font-semibold text-[#0b1c30] hover:bg-[#eff4ff] transition-colors shrink-0"
+                        >
+                          Ubah
+                        </button>
+                      )}
+                    </div>
+
+                    {activeProfileEdit === 'name' && (
+                      <form
+                        onSubmit={handleSaveProfileSection}
+                        className="mt-3 p-3.5 rounded-xl bg-[#f8f9ff] border border-[#e0c0b1]/60 space-y-3"
+                      >
+                        {profileError && (
+                          <p className="text-xs font-semibold text-[#ba1a1a]">
+                            {profileError}
+                          </p>
+                        )}
+                        <input
+                          type="text"
+                          required
+                          value={profileForm.name}
+                          onChange={(e) =>
+                            setProfileForm({
+                              ...profileForm,
+                              name: e.target.value,
+                            })
+                          }
+                          placeholder="Masukkan nama lengkap baru"
+                          className="w-full h-10 px-3 rounded-lg bg-white border border-[#e0c0b1] text-sm text-[#0b1c30] focus:outline-none focus:border-[#f97316]"
+                        />
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setActiveProfileEdit(null)}
+                            className="px-3 py-1.5 rounded-lg border border-[#e0c0b1] text-xs font-semibold text-[#0b1c30] hover:bg-white"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={isSavingProfile}
+                            className="px-3.5 py-1.5 rounded-lg bg-[#f97316] text-white text-xs font-semibold hover:bg-[#9d4300] disabled:opacity-70"
+                          >
+                            {isSavingProfile ? 'Menyimpan...' : 'Simpan'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+
+                  {/* BARIS 2: EMAIL TERDAFTAR */}
+                  <div className="py-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-[#584237]">
+                          Email Terdaftar
+                        </p>
+                        <p className="text-sm font-semibold text-[#0b1c30] truncate mt-0.5">
+                          {currentUser.email || '-'}
+                        </p>
+                      </div>
+                      {activeProfileEdit !== 'email' && (
+                        <button
+                          type="button"
+                          onClick={() => openProfileSection('email')}
+                          className="px-3 py-1.5 rounded-lg border border-[#e0c0b1]/70 text-xs font-semibold text-[#0b1c30] hover:bg-[#eff4ff] transition-colors shrink-0"
+                        >
+                          Ubah
+                        </button>
+                      )}
+                    </div>
+
+                    {activeProfileEdit === 'email' && (
+                      <form
+                        onSubmit={handleSaveProfileSection}
+                        className="mt-3 p-3.5 rounded-xl bg-[#f8f9ff] border border-[#e0c0b1]/60 space-y-3"
+                      >
+                        {profileError && (
+                          <p className="text-xs font-semibold text-[#ba1a1a]">
+                            {profileError}
+                          </p>
+                        )}
+                        <div>
+                          <label className="block text-xs font-semibold text-[#0b1c30] mb-1">
+                            Email Baru
+                          </label>
+                          <input
+                            type="email"
+                            required
+                            value={profileForm.email}
+                            onChange={(e) =>
+                              setProfileForm({
+                                ...profileForm,
+                                email: e.target.value,
+                              })
+                            }
+                            placeholder="nama@email.com"
+                            className="w-full h-10 px-3 rounded-lg bg-white border border-[#e0c0b1] text-sm text-[#0b1c30] focus:outline-none focus:border-[#f97316]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-[#0b1c30] mb-1">
+                            Verifikasi Kata Sandi Saat Ini
+                          </label>
+                          <input
+                            type="password"
+                            required
+                            value={profileForm.currentPassword}
+                            onChange={(e) =>
+                              setProfileForm({
+                                ...profileForm,
+                                currentPassword: e.target.value,
+                              })
+                            }
+                            placeholder="Masukkan kata sandi saat ini"
+                            className="w-full h-10 px-3 rounded-lg bg-white border border-[#e0c0b1] text-sm text-[#0b1c30] focus:outline-none focus:border-[#f97316]"
+                          />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setActiveProfileEdit(null)}
+                            className="px-3 py-1.5 rounded-lg border border-[#e0c0b1] text-xs font-semibold text-[#0b1c30] hover:bg-white"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={isSavingProfile}
+                            className="px-3.5 py-1.5 rounded-lg bg-[#f97316] text-white text-xs font-semibold hover:bg-[#9d4300] disabled:opacity-70"
+                          >
+                            {isSavingProfile ? 'Menyimpan...' : 'Simpan Email'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+
+                  {/* BARIS 3: KATA SANDI */}
+                  <div className="py-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-[#584237]">
+                          Kata Sandi
+                        </p>
+                        <p className="font-mono-num text-sm font-semibold text-[#0b1c30] tracking-widest mt-0.5">
+                          ••••••••••••
+                        </p>
+                      </div>
+                      {activeProfileEdit !== 'password' && (
+                        <button
+                          type="button"
+                          onClick={() => openProfileSection('password')}
+                          className="px-3 py-1.5 rounded-lg border border-[#e0c0b1]/70 text-xs font-semibold text-[#0b1c30] hover:bg-[#eff4ff] transition-colors shrink-0"
+                        >
+                          Ganti
+                        </button>
+                      )}
+                    </div>
+
+                    {activeProfileEdit === 'password' && (
+                      <form
+                        onSubmit={handleSaveProfileSection}
+                        className="mt-3 p-3.5 rounded-xl bg-[#f8f9ff] border border-[#e0c0b1]/60 space-y-3"
+                      >
+                        {profileError && (
+                          <p className="text-xs font-semibold text-[#ba1a1a]">
+                            {profileError}
+                          </p>
+                        )}
+                        <div>
+                          <label className="block text-xs font-semibold text-[#0b1c30] mb-1">
+                            Kata Sandi Saat Ini
+                          </label>
+                          <input
+                            type="password"
+                            required
+                            value={profileForm.currentPassword}
+                            onChange={(e) =>
+                              setProfileForm({
+                                ...profileForm,
+                                currentPassword: e.target.value,
+                              })
+                            }
+                            placeholder="Masukkan kata sandi lama"
+                            className="w-full h-10 px-3 rounded-lg bg-white border border-[#e0c0b1] text-sm text-[#0b1c30] focus:outline-none focus:border-[#f97316]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-[#0b1c30] mb-1">
+                            Kata Sandi Baru
+                          </label>
+                          <input
+                            type="password"
+                            required
+                            value={profileForm.newPassword}
+                            onChange={(e) =>
+                              setProfileForm({
+                                ...profileForm,
+                                newPassword: e.target.value,
+                              })
+                            }
+                            placeholder="Min. 8 karakter (huruf & angka)"
+                            className="w-full h-10 px-3 rounded-lg bg-white border border-[#e0c0b1] text-sm text-[#0b1c30] focus:outline-none focus:border-[#f97316]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-[#0b1c30] mb-1">
+                            Konfirmasi Kata Sandi Baru
+                          </label>
+                          <input
+                            type="password"
+                            required
+                            value={profileForm.confirmPassword}
+                            onChange={(e) =>
+                              setProfileForm({
+                                ...profileForm,
+                                confirmPassword: e.target.value,
+                              })
+                            }
+                            placeholder="Ulangi kata sandi baru"
+                            className="w-full h-10 px-3 rounded-lg bg-white border border-[#e0c0b1] text-sm text-[#0b1c30] focus:outline-none focus:border-[#f97316]"
+                          />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setActiveProfileEdit(null)}
+                            className="px-3 py-1.5 rounded-lg border border-[#e0c0b1] text-xs font-semibold text-[#0b1c30] hover:bg-white"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={isSavingProfile}
+                            className="px-3.5 py-1.5 rounded-lg bg-[#f97316] text-white text-xs font-semibold hover:bg-[#9d4300] disabled:opacity-70"
+                          >
+                            {isSavingProfile
+                              ? 'Menyimpan...'
+                              : 'Simpan Kata Sandi'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
                 </div>
-                <p className="text-xs text-[#584237] mb-5 leading-relaxed">
-                  Kelola dan perbarui kata sandi akun secara berkala untuk
-                  menjaga keamanan akses sistem.
-                </p>
-                <button
-                  type="button"
-                  onClick={() =>
-                    openPasswordModal({
-                      id: currentUser.id,
-                      name: currentUser.name,
-                      email: currentUser.email,
-                    })
-                  }
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#f97316] text-white font-semibold text-sm hover:bg-[#9d4300] transition-all duration-150 active:scale-[0.98] shadow-sm"
-                >
-                  <span>Ganti Kata Sandi →</span>
-                </button>
               </section>
             </div>
           </div>
@@ -1071,8 +1457,7 @@ const handleEditEmployeeSubmit = async (e) => {
                       Syarat Kata Sandi
                     </p>
                     <p className="text-xs text-[#584237] leading-relaxed">
-                      Minimal 8 karakter, kombinasi huruf besar, huruf kecil,
-                      dan angka untuk melindungi akses data transaksi Anda.
+                      Minimal 8 karakter kombinasi huruf & angka untuk melindungi akses data transaksi Anda.
                     </p>
                   </div>
                 </div>

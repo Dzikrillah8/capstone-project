@@ -69,4 +69,27 @@ const detectTransactionAnomalies = async (transactions = []) => {
   }
 };
 
-module.exports = { detectTransactionAnomalies };
+async function generateSalesSummaryText(payload) {
+
+  const response = await axios.post(
+    `${AI_SERVICE_URL}/summary`,
+    {
+      periode: payload.periode,
+      total_pendapatan: Number(payload.total_pendapatan || 0),
+      jumlah_transaksi: Number(payload.jumlah_transaksi || 0),
+      menu_terlaris: payload.menu_terlaris || "-",
+      rekap_metode_bayar: payload.rekap_metode_bayar || {},
+      jumlah_data_perlu_diperiksa: Number(payload.jumlah_data_perlu_diperiksa || 0),
+    },
+    { timeout: 15000 }
+  );
+
+  const text = response.data?.ringkasan;
+  if (!text) {
+    throw new Error("AI Service tidak mengembalikan field ringkasan.");
+  }
+
+  return text;
+}
+
+module.exports = { detectTransactionAnomalies, generateSalesSummaryText };
