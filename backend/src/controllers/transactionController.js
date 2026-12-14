@@ -5,13 +5,13 @@ const pool = require("../config/db");
 const AppError = require("../utils/appError");
 const { parseFile } = require("../services/fileParsers");
 const {
-  REQUIRED_COLUMNS,
+  missingColumns,
   parseDate,
   normalizeRows,
   filterByDate,
   summarize,
 } = require("../services/transactionNormalizer");
-const { detectTransactionAnomalies } = require('../services/aiClient');
+const { detectTransactionAnomalies } = require("../services/aiClient");
 const { recordAuditLog } = require("../services/auditLogger");
 
 const MAX_ROWS = 100000;
@@ -34,6 +34,45 @@ const UPLOAD_SELECT = `
 `;
 
 const toUploadDto = (row) => ({ ...row, totalValue: Number(row.totalValue) });
+
+// Riwayat unggahan dihitung langsung dari isi tabel transaksi + rincian baris
+// ditolak, sehingga angka pada riwayat tidak pernah basi setelah ada perubahan.
+const UPLOAD_STATS_LATERAL = `
+  LEFT JOIN LATERAL (
+    SELECT COUNT(*)::int AS trx_rows,
+           COALESCE(SUM(t.total_amount), 0)::bigint AS trx_value,
+           COUNT(*) FILTER (WHERE t.is_anomaly)::int AS trx_flagged
+    FROM transactions t
+    WHERE t.upload_id = u.id
+  ) s ON TRUE
+`;
+
+const UPLOAD_ANOMALY_COUNT_SQL = `s.trx_flagged
+  + COALESCE(jsonb_array_length(u.anomaly_details), 0)`;
+
+const UPLOAD_SELECT_LIVE = `
+  u.id,
+  u.file_name AS "fileName",
+  u.file_type AS "fileType",
+  ${DATE_KEY_SQL} AS "dateKey",
+  u.created_at AS "uploadedAt",
+  s.trx_rows AS "rows",
+  s.trx_value AS "totalValue",
+  ${UPLOAD_ANOMALY_COUNT_SQL} AS "anomalies",
+  u.duplicate_count AS "duplicates",
+  CASE
+    WHEN ${UPLOAD_ANOMALY_COUNT_SQL} > 0 THEN 'anomaly'
+    WHEN u.status = 'success' THEN 'success'
+    ELSE 'balanced'
+  END AS "status"
+`;
+
+const rupiah = (n) => "Rp" + Number(n).toLocaleString("id-ID");
+const AI_REASON = {
+  harga_beda_menu: "Harga berbeda dari harga menu",
+  qty_tidak_wajar: "Jumlah (qty) tidak wajar",
+  duplikat_mirip: "Mirip dengan baris lain yang masuk dalam waktu berdekatan",
+};
 
 const uploadBodySchema = Joi.object({
   mode: Joi.string().valid("single", "all").required().messages({
@@ -144,7 +183,7 @@ const prepareUpload = async (req) => {
   }
 
   const columns = Object.keys(rawRows[0]);
-  const missing = REQUIRED_COLUMNS.filter((c) => !columns.includes(c));
+  const missing = missingColumns(columns);
   if (missing.length > 0) {
     throw new AppError(
       422,
@@ -236,8 +275,9 @@ const uploadTransactions = async (req, res) => {
     const uploadId = `upl-${crypto.randomUUID().slice(0, 12)}`;
     await client.query(
       `INSERT INTO transaction_uploads
-         (id, file_name, file_type, file_size, file_hash, uploaded_by, date_mode, target_date)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+         (id, file_name, file_type, file_size, file_hash, uploaded_by, date_mode,
+          target_date, anomaly_details)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)`,
       [
         uploadId,
         file.name,
@@ -247,6 +287,8 @@ const uploadTransactions = async (req, res) => {
         req.user.id,
         mode,
         date,
+        // Rincian baris yang ditolak saat normalisasi (tidak masuk ke transactions).
+        JSON.stringify(anomalies),
       ],
     );
 
@@ -268,7 +310,7 @@ const uploadTransactions = async (req, res) => {
         transactions.map((t) => t.invoice),
         transactions.map((t) => t.date),
         transactions.map((t) => t.time),
-        transactions.map((t) => t.paymentMethod),
+        transactions.map((t) => t.paymentMethod.toLowerCase()), // constraint DB memakai huruf kecil
         transactions.map((t) => t.status ?? "sukses"),
         transactions.map((t) => t.totalAmount),
       ],
@@ -288,51 +330,86 @@ const uploadTransactions = async (req, res) => {
       );
     }
 
-    const itemTrxIds = [];
-    const itemMenus = [];
-    const itemQtys = [];
-    const itemPrices = [];
-    newTransactions.forEach((t) => {
-      const id = idByKey.get(`${t.invoice}|${t.date}`);
-      t.items.forEach((item) => {
-        itemTrxIds.push(id);
-        itemMenus.push(item.produk);
-        itemQtys.push(item.qty);
-        itemPrices.push(item.harga);
+    // Pemeriksaan per baris item: model AI + aturan "total tidak cocok".
+    const aiCheck = await detectTransactionAnomalies(newTransactions);
+    const itemRows = [];
+    const itemAnomalies = [];
+    newTransactions.forEach((t, ti) => {
+      const trxId = idByKey.get(`${t.invoice}|${t.date}`);
+      t.items.forEach((item, ii) => {
+        const reasons = [];
+        let type = null;
+        const expected = item.harga * item.qty;
+        if (item.total !== expected) {
+          type = "Total tidak cocok";
+          reasons.push(
+            `Total tercatat ${rupiah(item.total)} tidak sama dengan harga x qty (${rupiah(expected)}).`,
+          );
+        }
+        const ai = aiCheck.flagsByItem.get(`${ti}:${ii}`);
+        if (ai) {
+          type = type || ai.type;
+          reasons.push(
+            `${AI_REASON[ai.type] || ai.type} (skor AI ${ai.score.toFixed(2)}).`,
+          );
+        }
+        itemRows.push({
+          trxId,
+          item,
+          flagged: reasons.length > 0,
+          type,
+          note: reasons.join(" ") || null,
+          score: ai ? ai.score : null,
+        });
+        if (reasons.length > 0)
+          itemAnomalies.push({ invoice: t.invoice, reason: reasons.join(" ") });
       });
     });
+
     await client.query(
-      `INSERT INTO transaction_items (transaction_id, menu_name, qty, unit_price)
-       SELECT * FROM UNNEST($1::bigint[], $2::text[], $3::int[], $4::bigint[])`,
-      [itemTrxIds, itemMenus, itemQtys, itemPrices],
+      `INSERT INTO transaction_items
+         (transaction_id, menu_name, qty, unit_price, line_total,
+          is_anomaly, anomaly_type, anomaly_note, anomaly_score)
+       SELECT * FROM UNNEST($1::bigint[], $2::text[], $3::int[], $4::bigint[], $5::bigint[],
+                            $6::boolean[], $7::text[], $8::text[], $9::numeric[])`,
+      [
+        itemRows.map((r) => r.trxId),
+        itemRows.map((r) => r.item.produk),
+        itemRows.map((r) => r.item.qty),
+        itemRows.map((r) => r.item.harga),
+        itemRows.map((r) => r.item.total),
+        itemRows.map((r) => r.flagged),
+        itemRows.map((r) => r.type),
+        itemRows.map((r) => r.note),
+        itemRows.map((r) => r.score),
+      ],
     );
 
-    // Panggil AI Service untuk deteksi anomali
-    const aiCheck = await detectTransactionAnomalies(newTransactions);
+    // Tandai transaksi (invoice) yang punya minimal satu item bermasalah.
+    await client.query(
+      `UPDATE transactions t
+       SET is_anomaly = TRUE, anomaly_type = x.anomaly_type, anomaly_note = x.anomaly_note
+       FROM (
+         SELECT DISTINCT ON (transaction_id) transaction_id, anomaly_type, anomaly_note
+         FROM transaction_items
+         WHERE transaction_id = ANY($1::bigint[]) AND is_anomaly = TRUE
+         ORDER BY transaction_id, anomaly_score DESC NULLS LAST, id
+       ) x
+       WHERE t.id = x.transaction_id`,
+      [[...new Set(itemRows.map((r) => r.trxId))]],
+    );
 
-    const flaggedInvoices = Array.from(aiCheck.anomalyByInvoice.keys());
-    if (flaggedInvoices.length > 0) {
-      for (const [receiptNo, info] of aiCheck.anomalyByInvoice.entries()) {
-        await client.query(
-          `UPDATE transactions
-           SET is_anomaly = TRUE,
-               anomaly_type = $1,
-               anomaly_note = $2
-           WHERE upload_id = $3 AND receipt_no = $4`,
-          [
-            info.anomaly_type,
-            `Terdeteksi AI (${info.anomaly_type}, skor: ${info.score})`,
-            uploadId,
-            receiptNo,
-          ]
-        );
-      }
-    }
+    // Jumlah baris anomali yang akan tampil di modal "Perbaiki":
+    // 1 baris per transaksi beranomali + 1 baris per baris berkas yang ditolak.
+    const anomalyTransactionCount = new Set(
+      itemRows.filter((r) => r.flagged).map((r) => r.trxId),
+    ).size;
+    const anomalyRowCount = anomalies.length + anomalyTransactionCount;
 
-    const combinedAnomalies = [...anomalies, ...aiCheck.aiAnomalies];
+    const combinedAnomalies = [...anomalies, ...itemAnomalies];
     const summary = summarize(newTransactions);
     const duplicatesSkipped = transactions.length - newTransactions.length;
-    const status = combinedAnomalies.length > 0 ? "anomaly" : "success";
+    const status = anomalyRowCount > 0 ? "anomaly" : "success";
 
     const updated = await client.query(
       `UPDATE transaction_uploads u
@@ -348,7 +425,7 @@ const uploadTransactions = async (req, res) => {
         summary.total,
         summary.totalValue,
         duplicatesSkipped,
-        combinedAnomalies.length,
+        anomalyRowCount,
         status,
       ],
     );
@@ -358,7 +435,7 @@ const uploadTransactions = async (req, res) => {
       action: "UPLOAD_POS",
       entityType: "UPLOAD",
       entityId: uploadId,
-      description: `${req.user.name} mengunggah berkas POS "${file.name}" (${summary.total} transaksi valid, ${combinedAnomalies.length} perlu diperiksa).`,
+      description: `${req.user.name} mengunggah berkas POS "${file.name}" (${summary.total} transaksi valid, ${anomalyRowCount} perlu diperiksa).`,
       newData: {
         upload_id: uploadId,
         file_name: file.name,
@@ -366,14 +443,12 @@ const uploadTransactions = async (req, res) => {
         target_date: date,
         total_transactions: summary.total,
         total_value: summary.totalValue,
-        anomaly_count: combinedAnomalies.length,
+        anomaly_count: anomalyRowCount,
         duplicates_skipped: duplicatesSkipped,
         uploaded_by: req.user.name,
         uploaded_at: new Date().toISOString(),
       },
     });
-
-    await client.query("COMMIT");
 
     await client.query("COMMIT");
 
@@ -425,17 +500,29 @@ const getUploadHistory = async (req, res) => {
       addCondition("u.file_name ILIKE ?", `%${escaped}%`);
     }
     if (date !== "all") addCondition(`${DATE_KEY_SQL} = ?`, date);
-    if (status !== "all") addCondition("u.status = ?", status);
+    if (status !== "all")
+      addCondition(
+        `(CASE
+            WHEN ${UPLOAD_ANOMALY_COUNT_SQL} > 0 THEN 'anomaly'
+            WHEN u.status IN ('success', 'balanced') THEN 'success'
+            ELSE 'balanced'
+          END) = ?`,
+        status,
+      );
 
     const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
 
     const countResult = await pool.query(
-      `SELECT COUNT(*)::int AS total FROM transaction_uploads u ${where}`,
+      `SELECT COUNT(*)::int AS total
+       FROM transaction_uploads u
+       ${UPLOAD_STATS_LATERAL}
+       ${where}`,
       params,
     );
     const listResult = await pool.query(
-      `SELECT ${UPLOAD_SELECT}
+      `SELECT ${UPLOAD_SELECT_LIVE}
        FROM transaction_uploads u
+       ${UPLOAD_STATS_LATERAL}
        ${where}
        ORDER BY u.created_at DESC
        LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
@@ -467,7 +554,8 @@ const getUploadTransactions = async (req, res) => {
 
   try {
     const uploadCheck = await pool.query(
-      `SELECT id, file_name AS "fileName", status, anomaly_count AS "anomalies"
+      `SELECT id, file_name AS "fileName", status, anomaly_count AS "anomalies",
+              anomaly_details AS "anomalyDetails", uploaded_by
        FROM transaction_uploads
        WHERE id = $1`,
       [uploadId],
@@ -475,9 +563,23 @@ const getUploadTransactions = async (req, res) => {
     if (uploadCheck.rowCount === 0) {
       throw new AppError(404, "NOT_FOUND", "Data unggahan tidak ditemukan.");
     }
-    if (req.user.role !== "owner" && uploadCheck.rows[0].uploaded_by && uploadCheck.rows[0].uploaded_by !== req.user.id) {
-      // pastikan kolom uploaded_by ikut di-SELECT jika dipakai cek kepemilikan
+    if (
+      req.user.role !== "owner" &&
+      uploadCheck.rows[0].uploaded_by !== req.user.id
+    ) {
+      throw new AppError(
+        403,
+        "FORBIDDEN",
+        "Anda hanya dapat melihat transaksi dari unggahan Anda sendiri.",
+      );
     }
+    // Jangan bocorkan ID internal pemilik pada response.
+    const upload = uploadCheck.rows[0];
+    const rowAnomalies = Array.isArray(upload.anomalyDetails)
+      ? upload.anomalyDetails
+      : [];
+    delete upload.uploaded_by;
+    delete upload.anomalyDetails;
 
     const whereAnomaly = onlyAnomaly ? "AND t.is_anomaly = TRUE" : "";
 
@@ -514,8 +616,10 @@ const getUploadTransactions = async (req, res) => {
     return res.status(200).json({
       status: "success",
       data: {
-        upload: uploadCheck.rows[0],
+        upload,
         transactions: trxResult.rows,
+        // Baris yang gagal divalidasi saat unggah (tidak tersimpan di DB).
+        rowAnomalies: onlyAnomaly ? rowAnomalies : [],
       },
     });
   } catch (err) {
@@ -523,9 +627,358 @@ const getUploadTransactions = async (req, res) => {
   }
 };
 
+// ---------- Data Transaksi (satu baris = satu item) ----------
+const itemListSchema = Joi.object({
+  page: Joi.number().integer().min(1).default(1),
+  limit: Joi.number().integer().min(1).max(100).default(10),
+  search: Joi.string().allow("").max(100).default(""),
+  date: Joi.string().pattern(DATE_PATTERN).allow("").default(""),
+  produk: Joi.string().allow("").max(150).default(""),
+  metode: Joi.string().valid("", "tunai", "qris", "transfer").default(""),
+  status: Joi.string().valid("", "ok", "perlu_diperiksa").default(""),
+});
+
+const ITEM_FROM = `
+  FROM transaction_items ti
+  JOIN transactions t ON t.id = ti.transaction_id
+  JOIN transaction_uploads u ON u.id = t.upload_id`;
+
+// Staf hanya melihat unggahannya sendiri, owner melihat semua (sama seperti dashboard).
+const scopeFilter = (req) => {
+  const params = [];
+  const where = [];
+  const add = (sql, ...values) => {
+    let s = sql;
+    for (const v of values) {
+      params.push(v);
+      s = s.replace("?", `$${params.length}`);
+    }
+    where.push(s);
+  };
+  if (req.user.role !== "owner") add("u.uploaded_by = ?", req.user.id);
+  return { params, where, add };
+};
+
+const listTransactionItems = async (req, res) => {
+  try {
+    const { error, value: q } = itemListSchema.validate(req.query);
+    if (error)
+      throw new AppError(400, "VALIDATION_ERROR", error.details[0].message);
+
+    const { params, where, add } = scopeFilter(req);
+    if (q.search) {
+      const like = `%${q.search.replace(/[\\%_]/g, "\\$&")}%`;
+      add("(t.receipt_no ILIKE ? OR ti.menu_name ILIKE ?)", like, like);
+    }
+    if (q.date) add("t.transaction_date = ?::date", q.date);
+    if (q.produk) add("ti.menu_name = ?", q.produk);
+    if (q.metode) add("LOWER(t.payment_method) = ?", q.metode);
+    if (q.status === "ok") where.push("ti.is_anomaly = FALSE");
+    if (q.status === "perlu_diperiksa") where.push("ti.is_anomaly = TRUE");
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+
+    const [rows, count] = await Promise.all([
+      pool.query(
+        `SELECT ti.id,
+                t.receipt_no AS "invoice",
+                t.transaction_date::text AS "tanggal",
+                t.transaction_time::text AS "waktu",
+                ti.menu_name AS "produk",
+                ti.unit_price AS "harga",
+                ti.qty,
+                COALESCE(ti.line_total, ti.qty * ti.unit_price) AS "total",
+                t.payment_method AS "metode",
+                ti.is_anomaly AS "perluDiperiksa"
+         ${ITEM_FROM} ${whereSql}
+         ORDER BY t.transaction_date DESC, t.transaction_time DESC, ti.id DESC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, q.limit, (q.page - 1) * q.limit],
+      ),
+      pool.query(
+        `SELECT COUNT(*)::int AS "totalRows",
+                COUNT(*) FILTER (WHERE ti.is_anomaly)::int AS "totalAnomali"
+         ${ITEM_FROM} ${whereSql}`,
+        params,
+      ),
+    ]);
+
+    const { totalRows, totalAnomali } = count.rows[0];
+    return res.status(200).json({
+      status: "success",
+      data: {
+        items: rows.rows.map((r) => ({
+          ...r,
+          harga: Number(r.harga),
+          total: Number(r.total),
+        })),
+        meta: {
+          page: q.page,
+          limit: q.limit,
+          totalRows,
+          totalAnomali,
+          totalPages: Math.max(1, Math.ceil(totalRows / q.limit)),
+        },
+      },
+    });
+  } catch (err) {
+    return handleError(res, err, "List transaction items error");
+  }
+};
+
+const getTransactionItemDetail = async (req, res) => {
+  try {
+    const itemId = Number(req.params.itemId);
+    if (!Number.isInteger(itemId) || itemId < 1) {
+      throw new AppError(400, "VALIDATION_ERROR", "ID item tidak valid.");
+    }
+    const { params, where, add } = scopeFilter(req);
+    add("ti.id = ?", itemId);
+
+    const found = await pool.query(
+      `SELECT ti.id, ti.transaction_id AS "transactionId",
+              t.receipt_no AS "invoice",
+              t.transaction_date::text AS "tanggal", t.transaction_time::text AS "waktu",
+              ti.menu_name AS "produk", ti.unit_price AS "harga", ti.qty,
+              COALESCE(ti.line_total, ti.qty * ti.unit_price) AS "total",
+              t.payment_method AS "metode",
+              ti.is_anomaly AS "perluDiperiksa",
+              ti.anomaly_type AS "jenisAnomali", ti.anomaly_note AS "alasan",
+              ti.anomaly_score AS "skor"
+       ${ITEM_FROM} WHERE ${where.join(" AND ")}`,
+      params,
+    );
+    if (found.rowCount === 0)
+      throw new AppError(404, "NOT_FOUND", "Item transaksi tidak ditemukan.");
+    const d = found.rows[0];
+
+    const others = await pool.query(
+      `SELECT id, menu_name AS "produk", unit_price AS "harga", qty,
+              COALESCE(line_total, qty * unit_price) AS "total", is_anomaly AS "perluDiperiksa"
+       FROM transaction_items WHERE transaction_id = $1 AND id <> $2 ORDER BY id`,
+      [d.transactionId, d.id],
+    );
+
+    return res.status(200).json({
+      status: "success",
+      data: {
+        ...d,
+        harga: Number(d.harga),
+        total: Number(d.total),
+        hargaXQty: Number(d.harga) * d.qty,
+        skor: d.skor === null ? null : Number(d.skor),
+        itemLain: others.rows.map((o) => ({
+          ...o,
+          harga: Number(o.harga),
+          total: Number(o.total),
+        })),
+      },
+    });
+  } catch (err) {
+    return handleError(res, err, "Get transaction item detail error");
+  }
+};
+
+const listTransactionProducts = async (req, res) => {
+  try {
+    const { params, where } = scopeFilter(req);
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const result = await pool.query(
+      `SELECT DISTINCT ti.menu_name AS "produk" ${ITEM_FROM} ${whereSql} ORDER BY 1`,
+      params,
+    );
+    return res
+      .status(200)
+      .json({ status: "success", data: result.rows.map((r) => r.produk) });
+  } catch (err) {
+    return handleError(res, err, "List transaction products error");
+  }
+};
+
+// ---------- Aksi rekonsiliasi anomali (modal "Perbaiki") ----------
+const findTransactionForUser = async (transactionId, user) => {
+  if (!Number.isInteger(transactionId) || transactionId < 1) {
+    throw new AppError(400, "VALIDATION_ERROR", "ID transaksi tidak valid.");
+  }
+  const found = await pool.query(
+    `SELECT t.id,
+            t.upload_id AS "uploadId",
+            t.receipt_no AS "invoice",
+            t.transaction_date::text AS "tanggal",
+            t.total_amount AS "total",
+            t.is_anomaly AS "isAnomaly",
+            u.uploaded_by AS "uploadedBy",
+            u.file_name AS "fileName"
+     FROM transactions t
+     JOIN transaction_uploads u ON u.id = t.upload_id
+     WHERE t.id = $1`,
+    [transactionId],
+  );
+  if (found.rowCount === 0) {
+    throw new AppError(404, "NOT_FOUND", "Transaksi tidak ditemukan.");
+  }
+  const trx = found.rows[0];
+  if (user.role !== "owner" && trx.uploadedBy !== user.id) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "Anda hanya dapat mengubah transaksi dari unggahan Anda sendiri.",
+    );
+  }
+  return trx;
+};
+
+// Hitung ulang ringkasan unggahan setelah ada baris yang dihapus / dibersihkan.
+const refreshUploadStats = async (client, uploadId) => {
+  const result = await client.query(
+    `UPDATE transaction_uploads u
+     SET total_transactions = s.total_transactions,
+         total_value = s.total_value,
+         anomaly_count = s.anomaly_count
+           + COALESCE(jsonb_array_length(u.anomaly_details), 0),
+         status = CASE
+           WHEN s.anomaly_count
+                + COALESCE(jsonb_array_length(u.anomaly_details), 0) > 0
+           THEN 'anomaly'
+           ELSE 'balanced'
+         END
+     FROM (
+       SELECT COUNT(*)::int AS total_transactions,
+              COALESCE(SUM(t.total_amount), 0)::bigint AS total_value,
+              COUNT(*) FILTER (WHERE t.is_anomaly)::int AS anomaly_count
+       FROM transactions t
+       WHERE t.upload_id = $1
+     ) s
+     WHERE u.id = $1
+     RETURNING u.total_transactions AS "rows",
+               u.total_value AS "totalValue",
+               u.anomaly_count AS "anomalies",
+               u.status`,
+    [uploadId],
+  );
+  return result.rows[0];
+};
+
+// PATCH /transactions/:transactionId/anomaly  { isAnomaly: boolean }
+const updateTransactionAnomaly = async (req, res) => {
+  const transactionId = Number(req.params.transactionId);
+  let client;
+  try {
+    const { error, value } = Joi.object({
+      isAnomaly: Joi.boolean().required(),
+    }).validate(req.body);
+    if (error)
+      throw new AppError(400, "VALIDATION_ERROR", error.details[0].message);
+
+    const trx = await findTransactionForUser(transactionId, req.user);
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+
+    if (value.isAnomaly) {
+      await client.query(
+        `UPDATE transactions SET is_anomaly = TRUE WHERE id = $1`,
+        [transactionId],
+      );
+    } else {
+      // Konfirmasi "bukan anomali": bersihkan penanda pada transaksi & itemnya.
+      await client.query(
+        `UPDATE transactions
+         SET is_anomaly = FALSE, anomaly_type = NULL, anomaly_note = NULL
+         WHERE id = $1`,
+        [transactionId],
+      );
+      await client.query(
+        `UPDATE transaction_items
+         SET is_anomaly = FALSE, anomaly_type = NULL,
+             anomaly_note = NULL, anomaly_score = NULL
+         WHERE transaction_id = $1`,
+        [transactionId],
+      );
+    }
+
+    const upload = await refreshUploadStats(client, trx.uploadId);
+    await client.query("COMMIT");
+
+    await recordAuditLog({
+      req,
+      action: "UPDATE_TRANSACTION",
+      entityType: "TRANSACTION",
+      entityId: trx.id,
+      description: value.isAnomaly
+        ? `${req.user.name} menandai transaksi ${trx.invoice} sebagai anomali pada berkas "${trx.fileName}".`
+        : `${req.user.name} menandai transaksi ${trx.invoice} sebagai bukan anomali pada berkas "${trx.fileName}".`,
+      oldData: { is_anomaly: trx.isAnomaly },
+      newData: { is_anomaly: value.isAnomaly },
+    });
+
+    return res.status(200).json({
+      status: "success",
+      message: value.isAnomaly
+        ? "Transaksi ditandai sebagai anomali."
+        : "Transaksi ditandai sebagai bukan anomali.",
+      data: { uploadId: trx.uploadId, upload },
+    });
+  } catch (err) {
+    if (client) await client.query("ROLLBACK").catch(() => {});
+    return handleError(res, err, "Update transaction anomaly error");
+  } finally {
+    if (client) client.release();
+  }
+};
+
+// DELETE /transactions/:transactionId
+const deleteTransactionRow = async (req, res) => {
+  const transactionId = Number(req.params.transactionId);
+  let client;
+  try {
+    const trx = await findTransactionForUser(transactionId, req.user);
+
+    client = await pool.connect();
+    await client.query("BEGIN");
+    // Baris ditandai anomali (audit log menyimpannya) lalu dihapus dari data.
+    await client.query(`DELETE FROM transactions WHERE id = $1`, [
+      transactionId,
+    ]);
+    const upload = await refreshUploadStats(client, trx.uploadId);
+    await client.query("COMMIT");
+
+    await recordAuditLog({
+      req,
+      action: "UPDATE_TRANSACTION",
+      entityType: "TRANSACTION",
+      entityId: trx.id,
+      description: `${req.user.name} menandai transaksi ${trx.invoice} sebagai anomali dan menghapus barisnya dari berkas "${trx.fileName}".`,
+      oldData: {
+        id: trx.id,
+        receipt_no: trx.invoice,
+        transaction_date: trx.tanggal,
+        total_amount: Number(trx.total),
+        is_anomaly: trx.isAnomaly,
+      },
+      newData: { deleted: true, ditandai_anomali: true },
+    });
+
+    return res.status(200).json({
+      status: "success",
+      message: "Baris anomali ditandai dan dihapus.",
+      data: { uploadId: trx.uploadId, upload },
+    });
+  } catch (err) {
+    if (client) await client.query("ROLLBACK").catch(() => {});
+    return handleError(res, err, "Delete transaction row error");
+  } finally {
+    if (client) client.release();
+  }
+};
+
 module.exports = {
+  listTransactionItems,
+  getTransactionItemDetail,
+  listTransactionProducts,
   validateTransactionFile,
   uploadTransactions,
   getUploadHistory,
   getUploadTransactions,
+  updateTransactionAnomaly,
+  deleteTransactionRow,
 };

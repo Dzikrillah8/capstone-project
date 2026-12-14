@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
-import Sidebar from '../components/Sidebar';
+import Sidebar from '../components/sidebar';
 import api from '../services/api';
-import TopNavbar from '../components/TopNavbar';
+import TopNavbar from '../components/topNavbar';
 
 const AVATAR_STYLES = [
     'bg-[#ffdbca] text-[#783200]',
@@ -73,7 +73,7 @@ const isOwner = currentUser.role === 'owner';
 const [employees, setEmployees] = useState([]);
 const [isLoadingList, setIsLoadingList] = useState(false);
 const [searchQuery, setSearchQuery] = useState('');
-const [isGuideOpen, setIsGuideOpen] = useState(false);
+const [, setIsGuideOpen] = useState(false);
 
 // State edit profil & keamanan akun sendiri ('name' | 'email' | 'password' | null)
   const [activeProfileEdit, setActiveProfileEdit] = useState(null);
@@ -99,11 +99,7 @@ const [isGuideOpen, setIsGuideOpen] = useState(false);
     });
   };
 
-// state pesan sukses
-const [successMsg, setSuccessMsg] = useState("");
-const [errorMsg, setErrorMsg] = useState("");
-
-  // State Modal Tambah staf Baru
+// State Modal Tambah staf Baru
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isSubmittingAdd, setIsSubmittingAdd] = useState(false);
   const [addError, setAddError] = useState('');
@@ -357,7 +353,7 @@ const handleEditEmployeeSubmit = async (e) => {
 };
 
   // PATCH /api/v1/users/:id/password -> Perbarui email & kata sandi di PostgreSQL
-  const handlePasswordSubmit = async (e) => {
+  const handlePasswordSubmit = async () => {
     const isChangingPwd = passwordForm.newPassword.length > 0;
     const isChangingEmail =
       passwordForm.email.trim().toLowerCase() !==

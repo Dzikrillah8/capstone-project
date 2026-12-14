@@ -1,4 +1,4 @@
-export const up = (pgm) => {
+exports.up = (pgm) => {
   pgm.createTable("users", {
     id: { type: "VARCHAR(50)", primaryKey: true },
     name: { type: "VARCHAR(100)", notNull: true },
@@ -29,7 +29,7 @@ export const up = (pgm) => {
   });
 };
 
-export const down = (pgm) => {
+exports.down = (pgm) => {
   pgm.dropTable("authentications");
   pgm.dropTable("users");
 };

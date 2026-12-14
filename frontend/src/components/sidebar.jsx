@@ -1,21 +1,45 @@
 import { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 
+const GUIDE_STEPS = [
+  {
+    color: "bg-[#f97316]",
+    title: "Langkah 1: Pilih Tanggal Transaksi",
+    desc: 'Pilih "Hanya Tanggal Tertentu" agar data shift kemarin tidak terhitung ganda.',
+  },
+  {
+    color: "bg-[#09a4e8]",
+    title: "Langkah 2: Unggah Berkas Kasir",
+    desc: "Pilih atau tarik berkas kasirq_pos.db, Excel, atau CSV dari perangkat (maks. 10 MB).",
+  },
+  {
+    color: "bg-[#006c49]",
+    title: "Langkah 3: Verifikasi & Proses Rekap",
+    desc: "Cek ringkasan data yang terbaca, lalu klik Simpan & Proses Rekap",
+  },
+];
+
 export default function Sidebar({ onOpenGuide }) {
   const navigate = useNavigate();
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
+  const [isGuideOpen, setIsGuideOpen] = useState(false);
 
-  const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+  let storedUser;
+  try {
+    storedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
+  } catch {
+    storedUser = {};
+  }
   const isOwner = storedUser.role?.toLowerCase() === 'owner';
 
 const navItems = [
   { label: 'Dashboard', path: '/dashboard', icon: 'dashboard' },
   { label: 'Unggah Transaksi', path: '/unggah', icon: 'cloud_upload' },
   { label: 'Data Transaksi', path: '/transaksi', icon: 'receipt_long' },
-  { label: 'Laporan', path: '/rekapitulasi', icon: 'bar_chart' },
+  { label: 'Rekapitulasi Penjualan', path: '/rekapitulasi', icon: 'bar_chart' },
   ...(isOwner
     ? [
-      { label: 'Log Audit', path: '/audit-log', icon: 'security' },
+      { label: 'Log Aktivitas', path: '/audit-log', icon: 'security' },
       { label: 'Pengaturan', path: '/pengaturan', icon: 'tune' },
     ]
     : []),
@@ -61,7 +85,7 @@ const navItems = [
       <div className="flex flex-col gap-3 pt-3 border-t border-orange-200/60">
         <button
           type="button"
-          onClick={onOpenGuide}
+          onClick={() => setIsGuideOpen(true)}
           className="flex items-center gap-3 px-3.5 py-2 rounded-xl text-xs font-semibold text-[#584237] hover:bg-orange-100/70 hover:text-[#9d4300] transition-colors w-full text-left"
         >
           <span className="material-symbols-outlined text-[20px]">
@@ -82,7 +106,78 @@ const navItems = [
       </div>
     </aside>
 
-    {/* Modal Konfirmasi Keluar (Ya / Tidak) */}
+    {/* modal panduan */}
+    {isGuideOpen && (
+        <div
+          onClick={() => setIsGuideOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#213145]/60 backdrop-blur-sm p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-lg rounded-2xl shadow-xl overflow-hidden flex flex-col"
+          >
+            <div className="p-6 border-b border-[#eff4ff] flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#ffdbca] flex items-center justify-center text-[#9d4300]">
+                  <span className="material-symbols-outlined text-[22px]">
+                    menu_book
+                  </span>
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-[#0b1c30]">
+                    Panduan Singkat Unggah Transaksi
+                  </h3>
+                  <p className="text-xs text-[#584237]">
+                    3 langkah mengunggah data transaksi Sun Orange Caravan
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsGuideOpen(false)}
+                className="w-8 h-8 rounded-lg bg-[#eff4ff] flex items-center justify-center text-[#584237] hover:text-[#0b1c30]"
+              >
+                <span className="material-symbols-outlined text-[18px]">
+                  close
+                </span>
+              </button>
+            </div>
+
+            <div className="p-6 flex flex-col gap-4">
+              {GUIDE_STEPS.map((step, i) => (
+                <div
+                  key={step.title}
+                  className="flex items-start gap-3 p-3 rounded-xl bg-[#eff4ff]"
+                >
+                  <div
+                    className={`w-7 h-7 rounded-full text-white flex items-center justify-center font-bold text-xs shrink-0 ${step.color}`}
+                  >
+                    {i + 1}
+                  </div>
+                  <div>
+                    <span className="font-bold text-sm text-[#0b1c30] block">
+                      {step.title}
+                    </span>
+                    <p className="text-xs text-[#584237] mt-0.5">{step.desc}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="p-4 bg-[#eff4ff] flex justify-end">
+              <button
+                type="button"
+                onClick={() => setIsGuideOpen(false)}
+                className="px-4 py-2 rounded-lg bg-[#f97316] text-white font-semibold text-xs hover:opacity-95 shadow-sm"
+              >
+                Mengerti, Tutup Panduan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+    {/* modal konfirmasi logout */}
       {isLogoutModalOpen && (
         <div
           onClick={() => setIsLogoutModalOpen(false)}

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import Sidebar from '../components/Sidebar';
-import TopNavbar from '../components/TopNavbar';
+import Sidebar from '../components/sidebar';
+import TopNavbar from '../components/topNavbar';
 import api from "../services/api";
 import { useNavigate } from "react-router-dom";
 
@@ -11,23 +11,6 @@ const FILE_TYPE_META = {
 };
 
 // helper 
-function todayWIB() {
-  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
-}
-
-function formatDateID(isoDate) {
-  if (!isoDate) return "-";
-  const cleanDate = String(isoDate).slice(0, 10);
-  const [y, m, d] = cleanDate.split("-").map(Number);
-  if (!y || !m || !d) return cleanDate;
-  return new Intl.DateTimeFormat("id-ID", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(Date.UTC(y, m - 1, d)));
-}
-
 function formatTimestampWIB(isoTimestamp) {
   if (!isoTimestamp) return { date: "-", time: "-" };
   const dt = new Date(isoTimestamp);
@@ -60,7 +43,6 @@ function formatRupiah(num) {
 function formatNumber(num) {
   return new Intl.NumberFormat("id-ID").format(Number(num) || 0);
 }
-
 
 export default function DashboardPage() {
   const navigate = useNavigate();
@@ -176,13 +158,13 @@ export default function DashboardPage() {
 
   return (
     <div className="bg-[#f8f9ff] text-[#0b1c30] min-h-screen flex">
-      {/* Sidebar dengan Label Teks */}
+      {/* sidebar */}
       <TopNavbar title="Dashboard" />
       <Sidebar onOpenGuide={() => setIsGuideOpen(true)} />
 
         <div className="flex-1 pl-60 pt-14 flex flex-col min-h-screen min-w-0">
         <main className="p-6 max-w-[1600px] w-full mx-auto space-y-5">
-          {/* Banner Peringatan AI (Graceful Fallback) */}
+          {/* banner peringatan AI dari file terakhir */}
           {aiWarning && (
             <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-medium">
               <div className="flex items-center gap-2">
@@ -201,9 +183,9 @@ export default function DashboardPage() {
             </div>
           )}
 
-          {/* ROW 1: Hero Greeting (2 Cols) + Ringkasan Penjualan Gemini AI (1 Col) */}
+          {/* hero greeting + ringkasan penjualan gemini */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-            {/* Kartu Sapaan & Navigasi Cepat */}
+            {/* navigasi cepat */}
             <div className="lg:col-span-2 bg-gradient-to-br from-amber-50/90 via-orange-50/50 to-white p-6 rounded-2xl border border-orange-200/80 shadow-sm relative overflow-hidden flex items-center justify-between gap-6">
               <div className="absolute -top-12 -right-12 w-48 h-48 rounded-full bg-orange-200/30 blur-2xl pointer-events-none"></div>
 
@@ -258,7 +240,7 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              {/* Ilustrasi / Visual Card */}
+              {/* visual card */}
               <div className="hidden sm:flex w-32 h-32 rounded-2xl bg-gradient-to-br from-[#ffdbca] to-orange-100 border border-orange-200/80 flex-col items-center justify-center text-[#9d4300] shrink-0 shadow-inner">
                 <span className="material-symbols-outlined text-[46px] text-[#f97316]">
                   storefront
@@ -269,7 +251,7 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* Kartu Ringkasan Penjualan (AI Service) */}
+            {/* ringkasan penjualan (ai service) */}
             <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between gap-2 mb-3">
@@ -338,7 +320,7 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* ROW 2: Banner Alert Transaksi Perlu Diperiksa dari File Terakhir */}
+          {/* banner transaksi perlu diperiksa dari file terakhir */}
           <div className="rounded-2xl bg-[#ffdbca]/60 border border-[#f97316]/30 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="flex items-start gap-3.5">
               <div className="w-10 h-10 rounded-xl bg-[#ba1a1a]/10 text-[#ba1a1a] flex items-center justify-center shrink-0 mt-0.5">
@@ -409,9 +391,9 @@ export default function DashboardPage() {
             </button>
           </div>
 
-          {/* ROW 3: 4 Kartu KPI Utama (Sesuai Wireframe) */}
+          {/* 4 card KPI */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {/* KPI 1: Total Pendapatan */}
+            {/* kpi 1: total pendapatan */}
             <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col justify-between">
               <div className="flex items-center justify-between mb-3">
                 <span className="text-xs font-bold text-[#584237] uppercase tracking-wider">
@@ -431,7 +413,7 @@ export default function DashboardPage() {
               </p>
             </div>
 
-            {/* KPI 2: Jumlah Transaksi */}
+            {/* kpi 2: jumlah transaksi */}
             <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col justify-between">
               <div className="flex items-center justify-between mb-3">
                 <span className="text-xs font-bold text-[#584237] uppercase tracking-wider">
@@ -451,7 +433,7 @@ export default function DashboardPage() {
               </p>
             </div>
 
-            {/* KPI 3: Total Qty Terjual */}
+            {/* kpi 3: total qty terjual */}
             <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col justify-between">
               <div className="flex items-center justify-between mb-3">
                 <span className="text-xs font-bold text-[#584237] uppercase tracking-wider">
@@ -471,7 +453,7 @@ export default function DashboardPage() {
               </p>
             </div>
 
-            {/* KPI 4: Data Perlu Diperiksa */}
+            {/* kpi 4: data perlu diperiksa */}
             <div className="bg-white p-5 rounded-2xl border border-amber-200 shadow-sm flex flex-col justify-between bg-gradient-to-b from-amber-50/30 to-white">
               <div className="flex items-center justify-between mb-3">
                 <span className="text-xs font-bold text-[#584237] uppercase tracking-wider">
@@ -501,7 +483,7 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* ROW 4: Riwayat Pemrosesan File Terakhir */}
+          {/* riwayat pemrosesan file terakhir */}
           <section className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
               <div>
@@ -640,64 +622,13 @@ export default function DashboardPage() {
         </main>
       </div>
 
-      {/* Toast */}
+      {/* toast */}
       {toast && (
         <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-3 rounded-xl bg-[#0b1c30] text-white text-xs font-semibold shadow-lg">
           <span className="material-symbols-outlined text-[18px] text-[#6ffbbe]">
             check_circle
           </span>
           {toast}
-        </div>
-      )}
-
-      {/* Modal Panduan */}
-      {isGuideOpen && (
-        <div
-          onClick={() => setIsGuideOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#213145]/60 backdrop-blur-sm p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white w-full max-w-lg rounded-2xl shadow-xl overflow-hidden"
-          >
-            <div className="p-5 border-b border-[#eff4ff] flex items-center justify-between">
-              <h3 className="text-base font-bold text-[#0b1c30]">
-                Panduan Rekonsiliasi Kasir POS
-              </h3>
-              <button
-                type="button"
-                onClick={() => setIsGuideOpen(false)}
-                className="w-8 h-8 rounded-lg bg-[#eff4ff] flex items-center justify-center text-[#584237]"
-              >
-                <span className="material-symbols-outlined text-[18px]">
-                  close
-                </span>
-              </button>
-            </div>
-            <div className="p-6 space-y-3 text-xs text-[#584237]">
-              <p>
-                1. Buka menu <strong>Unggah Transaksi</strong> untuk mengunggah
-                berkas POS (.db, .xlsx, atau .csv).
-              </p>
-              <p>
-                2. Periksa ringkasan AI dan selesaikan transaksi yang ditandai
-                sebagai <strong>Perlu Diperiksa</strong>.
-              </p>
-              <p>
-                3. Buka <strong>Rekapitulasi</strong> untuk melihat laporan
-                penjualan tervalidasi.
-              </p>
-            </div>
-            <div className="p-4 bg-[#eff4ff] flex justify-end">
-              <button
-                type="button"
-                onClick={() => setIsGuideOpen(false)}
-                className="px-4 py-2 rounded-lg bg-[#f97316] text-white font-semibold text-xs"
-              >
-                Mengerti
-              </button>
-            </div>
-          </div>
         </div>
       )}
     </div>

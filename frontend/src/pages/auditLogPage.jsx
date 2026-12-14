@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
-import Sidebar from "../components/Sidebar";
-import TopNavbar from "../components/TopNavbar";
+import Sidebar from "../components/sidebar";
+import TopNavbar from "../components/topNavbar";
 import api from "../services/api";
 
 const ACTION_BADGES = {
@@ -24,13 +24,17 @@ const ACTION_BADGES = {
     label: "Hapus Berkas",
     style: "bg-[#ffdad6] text-[#93000a]",
   },
+  CREATE_USER: {
+    label: "Buat Akun",
+    style: "bg-teal-100 text-teal-900",
+  },
   UPDATE_USER: {
     label: "Ubah Akun",
     style: "bg-purple-100 text-purple-900",
   },
   EXPORT_REPORT: {
     label: "Ekspor Laporan",
-    style: "bg-slate-100 text-[#0b1c30]",
+    style: "bg-indigo-100 text-indigo-900",
   },
 };
 
@@ -72,13 +76,12 @@ export default function AuditLogPage() {
 
   const [search, setSearch] = useState("");
   const [actionFilter, setActionFilter] = useState("");
-  const [entityFilter, setEntityFilter] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
 
   const [isLoading, setIsLoading] = useState(true);
   const [selectedLog, setSelectedLog] = useState(null);
-  const [isGuideOpen, setIsGuideOpen] = useState(false);
+  const [, setIsGuideOpen] = useState(false);
 
   const fetchLogs = useCallback(
     async (targetPage = 1) => {
@@ -90,7 +93,6 @@ export default function AuditLogPage() {
             limit: pagination.limit,
             search,
             action: actionFilter,
-            entityType: entityFilter,
             startDate,
             endDate,
           },
@@ -105,7 +107,7 @@ export default function AuditLogPage() {
         setIsLoading(false);
       }
     },
-    [pagination.limit, search, actionFilter, entityFilter, startDate, endDate]
+    [pagination.limit, search, actionFilter, startDate, endDate]
   );
 
   useEffect(() => {
@@ -114,20 +116,19 @@ export default function AuditLogPage() {
 
   return (
     <div className="bg-[#f8f9ff] text-[#0b1c30] min-h-screen flex">
-      <TopNavbar title="Log Aktivitas & Audit" />
+      <TopNavbar title="Log Aktivitas" />
       <Sidebar onOpenGuide={() => setIsGuideOpen(true)} />
 
       <div className="flex-1 pl-60 pt-14 flex flex-col min-h-screen min-w-0">
         <main className="p-6 max-w-[1600px] w-full mx-auto space-y-5">
-          {/* Header */}
+          {/* header */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h1 className="text-2xl font-extrabold text-[#0b1c30] tracking-tight">
-                Log Aktivitas &amp; Audit Sistem
+                Log Aktivitas
               </h1>
               <p className="text-xs text-[#584237] mt-0.5">
-                Rekam jejak autentikasi pengguna, perubahan data transaksi, dan
-                integritas sistem (Non-Repudiation)
+                Riwayat login, perubahan data transaksi, dan aktivitas penting di sistem.
               </p>
             </div>
 
@@ -143,7 +144,7 @@ export default function AuditLogPage() {
             </button>
           </div>
 
-          {/* 4 Kartu Ringkasan Keamanan Hari Ini */}
+          {/* card ringkasan hari ini */}
           <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
               <span className="text-[11px] font-bold uppercase text-[#584237]">
@@ -153,7 +154,7 @@ export default function AuditLogPage() {
                 {todayStats.totalEvents}
               </p>
               <p className="text-[11px] text-[#584237] mt-1">
-                Total event terekam sistem
+                Total aktivitas tercatat hari ini
               </p>
             </div>
 
@@ -177,24 +178,24 @@ export default function AuditLogPage() {
                 {todayStats.loginFailedCount}
               </p>
               <p className="text-[11px] text-[#584237] mt-1">
-                Indikator anomali akses akun
+                Upaya login yang tidak berhasil
               </p>
             </div>
 
             <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
               <span className="text-[11px] font-bold uppercase text-[#584237]">
-                Perubahan / Hapus Data
+                Perubahan & Hapus Data
               </span>
               <p className="font-mono-num text-2xl font-extrabold text-[#9d4300] mt-2">
                 {todayStats.dataMutationCount}
               </p>
               <p className="text-[11px] text-[#584237] mt-1">
-                Mutasi record diaudit hari ini
+                Data yang diubah atau dihapus hari ini
               </p>
             </div>
           </section>
 
-          {/* Filter Bar */}
+          {/* filter */}
           <section className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm flex flex-wrap items-center gap-3">
             <div className="relative flex-1 min-w-[220px]">
               <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-[18px] text-slate-400">
@@ -220,21 +221,9 @@ export default function AuditLogPage() {
               <option value="UPLOAD_POS">Unggah Data POS</option>
               <option value="UPDATE_TRANSACTION">Perubahan Transaksi</option>
               <option value="DELETE_UPLOAD">Hapus Berkas</option>
+              <option value="CREATE_USER">Buat Akun</option>
               <option value="UPDATE_USER">Perubahan Akun</option>
               <option value="EXPORT_REPORT">Ekspor Laporan</option>
-            </select>
-
-            <select
-              value={entityFilter}
-              onChange={(e) => setEntityFilter(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-[#0b1c30]"
-            >
-              <option value="">Semua Modul</option>
-              <option value="AUTH">Autentikasi</option>
-              <option value="TRANSACTION">Transaksi</option>
-              <option value="UPLOAD">Unggahan File</option>
-              <option value="USER">Manajemen User</option>
-              <option value="REPORT">Laporan</option>
             </select>
 
             <div className="flex items-center gap-1.5 bg-[#eff4ff] px-3 py-1.5 rounded-xl text-xs">
@@ -254,7 +243,7 @@ export default function AuditLogPage() {
             </div>
           </section>
 
-          {/* Tabel Log Audit */}
+          {/* tabel log aktivitas */}
           <section className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
@@ -263,7 +252,7 @@ export default function AuditLogPage() {
                     <th className="py-3 px-4">Waktu</th>
                     <th className="py-3 px-4">Pelaku</th>
                     <th className="py-3 px-4">Aksi</th>
-                    <th className="py-3 px-4">Objek Audit</th>
+                    <th className="py-3 px-4">Objek</th>
                     <th className="py-3 px-4">Keterangan Aktivitas</th>
                     <th className="py-3 px-4">IP Address</th>
                     <th className="py-3 px-4 text-center">Perubahan</th>
@@ -294,7 +283,6 @@ export default function AuditLogPage() {
                       const badge = ACTION_BADGES[log.action] || {
                         label: log.action,
                         style: "bg-slate-100 text-slate-700",
-                        icon: "history",
                       };
                       const hasDiff = Boolean(log.oldData || log.newData);
 
@@ -316,18 +304,12 @@ export default function AuditLogPage() {
                             <span className="font-bold text-[#0b1c30] block">
                               {log.actorName}
                             </span>
-                            {/* <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-[#eff4ff] text-[#584237]">
-                              {log.actorRole}
-                            </span> */}
                           </td>
 
                           <td className="py-3.5 px-4 whitespace-nowrap">
                             <span
                               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${badge.style}`}
                             >
-                              <span className="material-symbols-outlined text-[14px]">
-                                {badge.icon}
-                              </span>
                               {badge.label}
                             </span>
                           </td>
@@ -373,7 +355,7 @@ export default function AuditLogPage() {
               </table>
             </div>
 
-            {/* Pagination */}
+            {/* halaman */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 px-4 py-4 bg-[#f8f9ff] border-t border-[#eff4ff]">
               <p className="text-xs text-[#584237]">
                 Menampilkan {logs.length} dari {pagination.total} catatan log
@@ -412,7 +394,7 @@ export default function AuditLogPage() {
         </main>
       </div>
 
-      {/* Modal Detail Audit Diff (Before vs After) */}
+      {/* modal detail perbedaan audit (diff) */}
       {selectedLog && (
         <div
           onClick={() => setSelectedLog(null)}

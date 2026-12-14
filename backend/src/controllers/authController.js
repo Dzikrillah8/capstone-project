@@ -3,6 +3,8 @@ const jwt = require('jsonwebtoken');
 const Joi = require('joi');
 const pool = require('../config/db');
 const { recordAuditLog } = require('../services/auditLogger');
+const crypto = require("crypto");
+const { sendResetPasswordEmail } = require("../utils/mailer");
 
 const loginSchema = Joi.object({
   identifier: Joi.string().trim().required().messages({
@@ -54,6 +56,15 @@ const login = async (req, res) => {
 
     // cek status akun aktif / tidak
     if (!user.is_active) {
+      await recordAuditLog({
+        req,
+        actor: user,
+        action: 'LOGIN_FAILED',
+        entityType: 'AUTH',
+        entityId: user.id,
+        description: `${user.name} (${user.role}) gagal login karena status akun nonaktif.`,
+      });
+    
       return res.status(403).json({
         status: 'fail',
         errorCode: 'ACCOUNT_INACTIVE',
@@ -64,6 +75,15 @@ const login = async (req, res) => {
     // cek kata sandi 
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
+      await recordAuditLog({
+        req,
+        actor: user,
+        action: 'LOGIN_FAILED',
+        entityType: 'AUTH',
+        entityId: user.id,
+        description: `Percobaan login gagal untuk ${user.name} (${user.role}): kata sandi salah.`,
+      });
+
       return res.status(401).json({
         status: 'fail',
         errorCode: 'WRONG_PASSWORD',
@@ -73,22 +93,24 @@ const login = async (req, res) => {
 
     // cek kecocokan tab role (owner & staf)
     if (role && user.role !== role) {
+      const chosenTab = role === 'owner' ? 'Owner' : 'Staf';
       const targetTab = user.role === 'owner' ? 'Owner' : 'Staf';
 
-          // Ketika password salah (penting untuk audit keamanan / deteksi brute-force):
+      // Password benar tetapi tab role tidak sesuai: tetap catat sebagai
+      // percobaan login gagal untuk audit keamanan.
       await recordAuditLog({
         req,
-        actor: { id: user?.id || null, name: identifier, role: user?.role || "unknown" },
-        action: "LOGIN_FAILED",
-        entityType: "AUTH",
-        entityId: user?.id || identifier,
-        description: `Percobaan login gagal untuk akun "${identifier}".`,
+        actor: user,
+        action: 'LOGIN_FAILED',
+        entityType: 'AUTH',
+        entityId: user.id,
+        description: `Percobaan login ditolak untuk ${user.name}: memilih tab ${chosenTab}, padahal akun terdaftar sebagai ${targetTab}.`,
       });
 
       return res.status(403).json({
         status: 'fail',
         errorCode: 'ROLE_MISMATCH',
-        message: `Akun ini terdaftar sebagai ${user.role === 'owner' ? 'Owner' : 'Staf'}. Silakan pindah ke tab "${targetTab}".`,
+        message: `Akun ini terdaftar sebagai ${targetTab}. Silakan pindah ke tab "${targetTab}".`,
       });
     }
 
@@ -134,4 +156,154 @@ const login = async (req, res) => {
   }
 };
 
-module.exports = { login };
+const forgotPassword = async (req, res) => {
+  const email = String(req.body?.email || "").trim().toLowerCase();
+  if (!email) {
+    return res.status(400).json({
+      status: "fail",
+      message: "Email Owner wajib diisi.",
+    });
+  }
+
+  try {
+    const result = await pool.query(
+      `SELECT id, name, email, role, is_active
+       FROM users
+       WHERE LOWER(email) = $1 AND role = 'owner'
+       LIMIT 1`,
+      [email]
+    );
+
+    // cek jika email tidak ditemukan atau bukan owner
+    if (result.rowCount === 0) {
+      return res.status(404).json({
+        status: "fail",
+        message: "Email tidak terdaftar sebagai akun Owner.",
+      });
+    }
+
+    const owner = result.rows[0];
+
+    // Cek jika akun Owner dinonaktifkan
+    if (!owner.is_active) {
+      return res.status(403).json({
+        status: "fail",
+        message: "Akun Owner ini sedang dinonaktifkan.",
+      });
+    }
+
+    const rawToken = crypto.randomBytes(32).toString("hex");
+    const hashedToken = crypto
+      .createHash("sha256")
+      .update(rawToken)
+      .digest("hex");
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 menit
+
+    await pool.query(
+      `UPDATE users
+       SET reset_password_token = $1, reset_password_expires = $2
+       WHERE id = $3`,
+      [hashedToken, expiresAt, owner.id]
+    );
+
+    const frontendUrl = process.env.FRONTEND_URL || req.headers.origin || `${req.protocol}://${req.get("host")}`;
+    const resetUrl = `${frontendUrl}/reset-password?token=${rawToken}`;
+
+    await sendResetPasswordEmail({
+      to: owner.email,
+      name: owner.name,
+      resetUrl,
+    });
+
+    await recordAuditLog({
+      req,
+      actor: owner,
+      action: "UPDATE_USER",
+      entityType: "AUTH",
+      entityId: owner.id,
+      description: `${owner.name} meminta tautan reset kata sandi Owner melalui email (${owner.email}).`,
+    });
+
+    return res.status(200).json({
+      status: "success",
+      message:
+        `Tautan reset kata sandi telah dikirim ke ${owner.email}. Silakan periksa kotak masuk atau folder spam Anda.`,
+    });
+  } catch (err) {
+    console.error("Forgot password error:", err);
+    return res.status(500).json({
+      status: "error",
+      message: "Gagal mengirim email reset kata sandi. Periksa konfigurasi SMTP server.",
+    });
+  }
+};
+
+const resetPassword = async (req, res) => {
+  const { token, newPassword } = req.body || {};
+  const passwordStr = String(newPassword || "");
+  const isStrongPassword = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/.test(passwordStr);
+  if (!token || !isStrongPassword) {
+    return res.status(400).json({
+      status: "fail",
+      message: "Token tidak valid atau kata sandi baru minimal 6 karakter.",
+    });
+  }
+
+  try {
+    const hashedToken = crypto
+      .createHash("sha256")
+      .update(String(token))
+      .digest("hex");
+
+    const result = await pool.query(
+      `SELECT id, name, role
+       FROM users
+       WHERE reset_password_token = $1
+         AND reset_password_expires > NOW()
+         AND role = 'owner'
+       LIMIT 1`,
+      [hashedToken]
+    );
+
+    if (result.rowCount === 0) {
+      return res.status(400).json({
+        status: "fail",
+        message: "Tautan reset kata sandi tidak valid atau sudah kedaluwarsa.",
+      });
+    }
+
+    const owner = result.rows[0];
+    const hashedPassword = await bcrypt.hash(String(newPassword), 10);
+
+    await pool.query(
+      `UPDATE users
+        SET password = $1,
+          reset_password_token = NULL,
+          reset_password_expires = NULL
+        WHERE id = $2`,
+      [hashedPassword, owner.id]
+    );
+
+    await recordAuditLog({
+      req,
+      actor: owner,
+      action: "UPDATE_USER",
+      entityType: "AUTH",
+      entityId: owner.id,
+      description: `${owner.name} berhasil mengatur ulang kata sandi Owner melalui tautan email.`,
+    });
+
+    return res.status(200).json({
+      status: "success",
+      message: "Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru.",
+    });
+  } catch (err) {
+    console.error("Reset password error:", err);
+    return res.status(500).json({
+      status: "error",
+      message: "Terjadi gangguan saat memperbarui kata sandi.",
+    });
+  }
+};
+
+module.exports = { login, forgotPassword, resetPassword };
