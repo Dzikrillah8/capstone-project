@@ -1,6 +1,7 @@
 const axios = require("axios");
 
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || "http://localhost:8000";
+const AI_SERVICE_TIMEOUT_MS = Number(process.env.AI_SERVICE_TIMEOUT_MS) || 60000;
 
 const detectTransactionAnomalies = async (transactions = []) => {
   try {
@@ -27,7 +28,7 @@ const detectTransactionAnomalies = async (transactions = []) => {
     const response = await axios.post(
       `${AI_SERVICE_URL}/detect-anomaly`,
       { transactions: payloadTransactions },
-      { timeout: 10000 }
+      { timeout: AI_SERVICE_TIMEOUT_MS }
     );
 
     const results = response.data?.results || [];
@@ -37,7 +38,7 @@ const detectTransactionAnomalies = async (transactions = []) => {
     for (const resItem of results) {
       if (resItem.is_anomaly) {
         const invoice = resItem.invoice;
-        const jenisAnomali = resItem.jenis_anomali || "harga_beda_menu";
+        const jenisAnomali = resItem.jenis_anomali || "tidak_diketahui";
         const score = Number(resItem.score ?? 0);
 
         const existing = anomalyByInvoice.get(invoice);
@@ -81,7 +82,7 @@ async function generateSalesSummaryText(payload) {
       rekap_metode_bayar: payload.rekap_metode_bayar || {},
       jumlah_data_perlu_diperiksa: Number(payload.jumlah_data_perlu_diperiksa || 0),
     },
-    { timeout: 15000 }
+    { timeout: AI_SERVICE_TIMEOUT_MS }
   );
 
   const text = response.data?.ringkasan;

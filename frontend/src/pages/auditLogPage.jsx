@@ -204,7 +204,7 @@ export default function AuditLogPage() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari nama pelaku, no struk, deskripsi, IP..."
+                placeholder="Cari nama pelaku, deskripsi, IP..."
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-[#f8f9ff] text-xs focus:outline-none focus:border-[#f97316]"
               />
             </div>
