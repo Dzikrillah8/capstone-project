@@ -6,7 +6,7 @@ React dan Node.js + Express.
 
 - Frontend: React + Vite
 - Backend: Node.js + Express
-- Database:
+- Database: PostgreSQL
 
 ## Project Structure
 
