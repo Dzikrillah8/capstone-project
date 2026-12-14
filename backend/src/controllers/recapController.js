@@ -1,10 +1,36 @@
 const pool = require("../config/db");
 const XLSX = require("xlsx");
 const PDFDocument = require("pdfkit");
+const AppError = require("../utils/appError");
+const { isValidDateString } = require("../utils/dateValidation");
+
+function sendRecapError(res, err, label, fallbackMessage) {
+  if (err instanceof AppError) {
+    return res.status(err.statusCode).json({
+      status: "fail",
+      errorCode: err.errorCode,
+      message: err.message,
+    });
+  }
+  console.error(`${label}:`, err);
+  return res.status(500).json({
+    status: "error",
+    message: fallbackMessage,
+  });
+}
 
 function buildRecapFilters(req) {
   const { period = "daily", startDate, endDate } = req.query;
   const isOwner = req.user.role === "owner";
+
+  // Cegah error cast SQL bila tanggal tidak valid / bukan string.
+  if (!isValidDateString(startDate) || !isValidDateString(endDate)) {
+    throw new AppError(
+      400,
+      "VALIDATION_ERROR",
+      "Format tanggal harus YYYY-MM-DD."
+    );
+  }
 
   // Hanya transaksi sukses dan tidak ditandai perlu diperiksa
   const conditions = ["t.is_anomaly = FALSE", "t.status = 'sukses'"];
@@ -155,11 +181,12 @@ const getRecap = async (req, res) => {
       },
     });
   } catch (err) {
-    console.error("Get recap error:", err);
-    return res.status(500).json({
-      status: "error",
-      message: "Gagal memuat data rekapitulasi.",
-    });
+    return sendRecapError(
+      res,
+      err,
+      "Get recap error",
+      "Gagal memuat data rekapitulasi."
+    );
   }
 };
 
@@ -221,11 +248,12 @@ const exportRecapExcel = async (req, res) => {
     );
     return res.send(buffer);
   } catch (err) {
-    console.error("Export Excel error:", err);
-    return res.status(500).json({
-      status: "error",
-      message: "Gagal mengekspor laporan Excel.",
-    });
+    return sendRecapError(
+      res,
+      err,
+      "Export Excel error",
+      "Gagal mengekspor laporan Excel."
+    );
   }
 };
 
@@ -263,11 +291,12 @@ const exportRecapCsv = async (req, res) => {
     );
     return res.send("\uFEFF" + csvContent);
   } catch (err) {
-    console.error("Export CSV error:", err);
-    return res.status(500).json({
-      status: "error",
-      message: "Gagal mengekspor Slip Raw POS (CSV).",
-    });
+    return sendRecapError(
+      res,
+      err,
+      "Export CSV error",
+      "Gagal mengekspor Slip Raw POS (CSV)."
+    );
   }
 };
 
@@ -396,11 +425,12 @@ const exportRecapPdf = async (req, res) => {
 
     doc.end();
   } catch (err) {
-    console.error("Export PDF error:", err);
-    return res.status(500).json({
-      status: "error",
-      message: "Gagal mengekspor laporan PDF.",
-    });
+    return sendRecapError(
+      res,
+      err,
+      "Export PDF error",
+      "Gagal mengekspor laporan PDF."
+    );
   }
 };
 

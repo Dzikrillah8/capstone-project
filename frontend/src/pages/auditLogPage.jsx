@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
-import Sidebar from "../components/Sidebar";
-import TopNavbar from "../components/TopNavbar";
+import Sidebar from "../components/sidebar";
+import TopNavbar from "../components/topNavbar";
 import api from "../services/api";
 
 const ACTION_BADGES = {
@@ -78,7 +78,7 @@ export default function AuditLogPage() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [selectedLog, setSelectedLog] = useState(null);
-  const [isGuideOpen, setIsGuideOpen] = useState(false);
+  const [, setIsGuideOpen] = useState(false);
 
   const fetchLogs = useCallback(
     async (targetPage = 1) => {

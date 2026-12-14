@@ -75,14 +75,15 @@ const login = async (req, res) => {
     if (role && user.role !== role) {
       const targetTab = user.role === 'owner' ? 'Owner' : 'Staf';
 
-          // Ketika password salah (penting untuk audit keamanan / deteksi brute-force):
+      // Password benar tetapi tab role tidak sesuai: tetap catat sebagai
+      // percobaan login gagal untuk audit keamanan.
       await recordAuditLog({
         req,
         actor: { id: user?.id || null, name: identifier, role: user?.role || "unknown" },
         action: "LOGIN_FAILED",
         entityType: "AUTH",
         entityId: user?.id || identifier,
-        description: `Percobaan login gagal untuk akun "${identifier}".`,
+        description: `Percobaan login ditolak untuk akun "${identifier}": memilih tab ${targetTab}, padahal akun terdaftar sebagai ${user.role === 'owner' ? 'Owner' : 'Staf'}.`,
       });
 
       return res.status(403).json({

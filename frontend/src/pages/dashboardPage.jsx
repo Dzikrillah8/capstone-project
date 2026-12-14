@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import Sidebar from '../components/Sidebar';
-import TopNavbar from '../components/TopNavbar';
+import Sidebar from '../components/sidebar';
+import TopNavbar from '../components/topNavbar';
 import api from "../services/api";
 import { useNavigate } from "react-router-dom";
 
@@ -11,23 +11,6 @@ const FILE_TYPE_META = {
 };
 
 // helper 
-function todayWIB() {
-  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
-}
-
-function formatDateID(isoDate) {
-  if (!isoDate) return "-";
-  const cleanDate = String(isoDate).slice(0, 10);
-  const [y, m, d] = cleanDate.split("-").map(Number);
-  if (!y || !m || !d) return cleanDate;
-  return new Intl.DateTimeFormat("id-ID", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(Date.UTC(y, m - 1, d)));
-}
-
 function formatTimestampWIB(isoTimestamp) {
   if (!isoTimestamp) return { date: "-", time: "-" };
   const dt = new Date(isoTimestamp);

@@ -1,76 +1,78 @@
 const axios = require("axios");
 
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL || "http://localhost:8000";
+const AI_SERVICE_URL = process.env.AI_SERVICE_URL || "http://127.0.0.1:8000";
+const AI_TIMEOUT_MS = Number(process.env.AI_SERVICE_TIMEOUT_MS) || 15000;
+
+const emptyResult = (warning = null) => ({
+  anomalyByInvoice: new Map(),
+  flagsByItem: new Map(),
+  aiAnomalies: [],
+  warning,
+});
 
 const detectTransactionAnomalies = async (transactions = []) => {
   try {
-    // Susun payload tepat sesuai model Pydantic Transaction & DetectRequest
-    const payloadTransactions = [];
-    for (const trx of transactions) {
-      for (const item of trx.items || []) {
-        payloadTransactions.push({
+    const payload = [];
+    const refs = []; // refs[i] = "indexTransaksi:indexItem" untuk baris payload ke-i
+    transactions.forEach((trx, ti) => {
+      (trx.items || []).forEach((item, ii) => {
+        payload.push({
           invoice: String(item.invoice ?? trx.invoice),
-          tanggal: String(item.tanggal ?? trx.tanggal),
+          tanggal: String(item.tanggal ?? trx.date),
           produk: String(item.produk),
           harga: Number(item.harga),
           qty: Number(item.qty),
           total: Number(item.total ?? Number(item.qty) * Number(item.harga)),
           metode_bayar: String(item.metode_bayar ?? trx.paymentMethod),
         });
-      }
-    }
+        refs.push(`${ti}:${ii}`);
+      });
+    });
 
-    if (payloadTransactions.length === 0) {
-      return { anomalyByInvoice: new Map(), aiAnomalies: [], warning: null };
-    }
+    if (payload.length === 0) return emptyResult();
 
     const response = await axios.post(
       `${AI_SERVICE_URL}/detect-anomaly`,
-      { transactions: payloadTransactions },
-      { timeout: 10000 }
+      { transactions: payload },
+      { timeout: AI_TIMEOUT_MS },
     );
 
     const results = response.data?.results || [];
-    const anomalyByInvoice = new Map();
-    const aiAnomalies = [];
-
-    for (const resItem of results) {
-      if (resItem.is_anomaly) {
-        const invoice = resItem.invoice;
-        const jenisAnomali = resItem.jenis_anomali || "harga_beda_menu";
-        const score = Number(resItem.score ?? 0);
-
-        const existing = anomalyByInvoice.get(invoice);
-        if (!existing || score > existing.score) {
-          anomalyByInvoice.set(invoice, {
-            anomaly_type: jenisAnomali,
-            score,
-          });
-        }
-
-        aiAnomalies.push({
-          invoice,
-          reason: `Anomali AI (${jenisAnomali}, skor: ${score.toFixed(2)})`,
-        });
-      }
+    // ai-service membalas satu hasil per baris, dengan urutan yang sama seperti request.
+    if (results.length !== payload.length) {
+      throw new Error(
+        `Jumlah hasil AI (${results.length}) tidak sama dengan jumlah baris (${payload.length}).`,
+      );
     }
 
-    return { anomalyByInvoice, aiAnomalies, warning: null };
+    const out = emptyResult();
+    results.forEach((res, i) => {
+      if (!res.is_anomaly) return;
+      const type = res.jenis_anomali || "harga_beda_menu";
+      const score = Number(res.score ?? 0);
+      out.flagsByItem.set(refs[i], { type, score });
+
+      const prev = out.anomalyByInvoice.get(res.invoice);
+      if (!prev || score > prev.score)
+        out.anomalyByInvoice.set(res.invoice, { anomaly_type: type, score });
+      out.aiAnomalies.push({
+        invoice: res.invoice,
+        reason: `Anomali AI (${type}, skor: ${score.toFixed(2)})`,
+      });
+    });
+    return out;
   } catch (err) {
     console.error(
       "AI Detect Anomaly Error:",
-      JSON.stringify(err.response?.data || err.message, null, 2)
+      JSON.stringify(err.response?.data || err.message, null, 2),
     );
-    return {
-      anomalyByInvoice: new Map(),
-      aiAnomalies: [],
-      warning: "Layanan AI sedang tidak tersedia, audit anomali AI dilewati sementara.",
-    };
+    return emptyResult(
+      "Layanan AI sedang tidak tersedia, pemeriksaan oleh AI dilewati sementara.",
+    );
   }
 };
 
 async function generateSalesSummaryText(payload) {
-
   const response = await axios.post(
     `${AI_SERVICE_URL}/summary`,
     {
@@ -79,16 +81,15 @@ async function generateSalesSummaryText(payload) {
       jumlah_transaksi: Number(payload.jumlah_transaksi || 0),
       menu_terlaris: payload.menu_terlaris || "-",
       rekap_metode_bayar: payload.rekap_metode_bayar || {},
-      jumlah_data_perlu_diperiksa: Number(payload.jumlah_data_perlu_diperiksa || 0),
+      jumlah_data_perlu_diperiksa: Number(
+        payload.jumlah_data_perlu_diperiksa || 0,
+      ),
     },
-    { timeout: 15000 }
+    { timeout: AI_TIMEOUT_MS },
   );
 
   const text = response.data?.ringkasan;
-  if (!text) {
-    throw new Error("AI Service tidak mengembalikan field ringkasan.");
-  }
-
+  if (!text) throw new Error("AI Service tidak mengembalikan field ringkasan.");
   return text;
 }
 

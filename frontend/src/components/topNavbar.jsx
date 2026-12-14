@@ -41,7 +41,12 @@ export default function TopNavbar({ title, onNotificationClick, children }) {
     return () => clearInterval(timer);
   }, []);
 
-  const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+  let storedUser;
+  try {
+    storedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
+  } catch {
+    storedUser = {};
+  }
   const isOwner = storedUser.role?.toLowerCase() === 'owner';
   const { datePart, timePart } = formatWIBDateTime(now);
 

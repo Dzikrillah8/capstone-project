@@ -5,7 +5,12 @@ export default function Sidebar({ onOpenGuide }) {
   const navigate = useNavigate();
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
 
-  const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+  let storedUser;
+  try {
+    storedUser = JSON.parse(localStorage.getItem('user') || '{}') || {};
+  } catch {
+    storedUser = {};
+  }
   const isOwner = storedUser.role?.toLowerCase() === 'owner';
 
 const navItems = [

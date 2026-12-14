@@ -33,7 +33,9 @@
     "multer": "^2.5.0",
     "nanoid": "^6.0.2",
     "nodemailer": "^10.6.6",
-    "pg": "^8.23.1"
+    "pdfkit": "^0.21.0",
+    "pg": "^8.23.1",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "node-pg-migrate": "^9.0.1",

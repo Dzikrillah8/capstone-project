@@ -9,7 +9,6 @@ export default function LoginPage() {
   const [identifier, setIdentifier] = useState('');
   const [secret, setSecret] = useState('');
   const [showSecret, setShowSecret] = useState(false);
-  const [rememberSession, setRememberSession] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
 
   // state pesan & highlight error

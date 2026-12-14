@@ -1,6 +1,7 @@
 const { parse } = require("csv-parse/sync");
 const ExcelJS = require("exceljs");
 const Database = require("better-sqlite3");
+const { missingColumns } = require("./transactionNormalizer");
 
 const normalizeHeader = (value) =>
   String(value ?? "")
@@ -54,15 +55,47 @@ const parseXlsx = async (buffer) => {
 const parseSqlite = (buffer) => {
   const db = new Database(buffer); // buka dari memori, tidak ditulis ke disk
   try {
-    // ASUMSI: tabel `transaksi` berkolom sama dengan template CSV.
-    // Ganti query ini setelah skema asli kasirq_pos.db diketahui.
-    return db
+    const tables = db
       .prepare(
-        `SELECT no_struk, tanggal, jam, kasir, shift, menu, qty, harga,
-                metode_bayar, status
-         FROM transaksi`,
+        `SELECT name FROM sqlite_master
+         WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
       )
-      .all();
+      .all()
+      .map((row) => row.name);
+
+    // Cari tabel yang kolomnya paling cocok dengan skema transaksi KasirQ.
+    // Ekspor POS bisa memakai nama tabel/kolom berbeda (transaksi, penjualan, ...).
+    const quote = (name) => `"${String(name).replace(/"/g, '""')}"`;
+    let best = null;
+    for (const table of tables) {
+      const columns = db
+        .prepare(`PRAGMA table_info(${quote(table)})`)
+        .all()
+        .map((col) => col.name);
+      const missing = missingColumns(columns).length;
+      if (!best || missing < best.missing) {
+        best = { table, missing };
+      }
+    }
+
+    if (!best || best.missing > 0) {
+      throw new Error(
+        "Tabel transaksi dengan kolom wajib tidak ditemukan di dalam berkas .db.",
+      );
+    }
+
+    return db
+      .prepare(`SELECT * FROM ${quote(best.table)}`)
+      .all()
+      .map((row) => {
+        // Samakan nama kolom (lowercase, spasi -> underscore) agar alias
+        // header di transactionNormalizer ikut bekerja untuk berkas .db.
+        const normalized = {};
+        for (const [key, value] of Object.entries(row)) {
+          normalized[normalizeHeader(key)] = value;
+        }
+        return normalized;
+      });
   } finally {
     db.close();
   }

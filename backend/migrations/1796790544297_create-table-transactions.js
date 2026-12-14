@@ -1,4 +1,4 @@
-export const up = (pgm) => {
+exports.up = (pgm) => {
   pgm.createTable("transaction_uploads", {
     id: { type: "VARCHAR(50)", primaryKey: true },
     file_name: { type: "VARCHAR(255)", notNull: true },
@@ -94,7 +94,7 @@ export const up = (pgm) => {
   pgm.createIndex("transaction_items", "transaction_id");
 };
 
-export const down = (pgm) => {
+exports.down = (pgm) => {
   pgm.dropTable("transaction_items");
   pgm.dropTable("transactions");
   pgm.dropTable("transaction_uploads");

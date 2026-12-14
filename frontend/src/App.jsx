@@ -6,6 +6,7 @@ import SettingsPage from "./pages/settingsPage";
 import UnggahPage from "./pages/unggahPage";
 import ProtectedRoute from "./components/protectedRoute";
 import AuditLogPage from "./pages/auditLogPage";
+import TransaksiPage from "./pages/transaksiPage";
 
 export default function App() {
   return (
@@ -26,6 +27,14 @@ export default function App() {
           element={
             <ProtectedRoute>
               <UnggahPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/transaksi"
+          element={
+            <ProtectedRoute>
+              <TransaksiPage />
             </ProtectedRoute>
           }
         />
