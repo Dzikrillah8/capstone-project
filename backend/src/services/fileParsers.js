@@ -1,6 +1,6 @@
 const { parse } = require("csv-parse/sync");
 const ExcelJS = require("exceljs");
-const Database = require("better-sqlite3");
+const initSqlJs = require('sql.js');
 
 const normalizeHeader = (value) =>
   String(value ?? "")
@@ -51,18 +51,28 @@ const parseXlsx = async (buffer) => {
   return rows;
 };
 
-const parseSqlite = (buffer) => {
-  const db = new Database(buffer); // buka dari memori, tidak ditulis ke disk
+const parseSqlite = async(buffer) => {
+  const SQL = await initSqlJs();
+  const db = new SQL.Database(new Uint8Array(buffer)); // buka dari memori, tidak ditulis ke disk
   try {
-    // ASUMSI: tabel `transaksi` berkolom sama dengan template CSV.
-    // Ganti query ini setelah skema asli kasirq_pos.db diketahui.
-    return db
-      .prepare(
-        `SELECT no_struk, tanggal, jam, kasir, shift, menu, qty, harga,
-                metode_bayar, status
-         FROM transaksi`,
-      )
-      .all();
+    const res = db.exec(`
+      SELECT
+        d.invoice AS invoice,
+        t.tanggal AS tanggal,
+        d.nama_produk AS produk,
+        d.harga AS harga,
+        d.qty AS qty,
+        d.subtotal AS total,
+        t.metode_bayar AS metode_bayar
+      FROM detail_transaksi d
+      JOIN transaksi t ON t.invoice = d.invoice
+    `);
+
+    if (!res.length) return [];
+    const { columns, values } = res[0];
+    return values.map((row) =>
+      Object.fromEntries(columns.map((col, idx) => [col, row[idx]]))
+    );
   } finally {
     db.close();
   }
