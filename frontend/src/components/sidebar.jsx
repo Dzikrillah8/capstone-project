@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { NavLink, useNavigate } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 
 const GUIDE_STEPS = [
   {
@@ -19,10 +19,28 @@ const GUIDE_STEPS = [
   },
 ];
 
-export default function Sidebar({ onOpenGuide }) {
+export default function Sidebar({ onOpenGuide, isOpen, onClose }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
+
+  const effectiveOpen = isOpen !== undefined ? isOpen : mobileOpen;
+  const handleClose = () => {
+    setMobileOpen(false);
+    if (onClose) onClose();
+  };
+
+  useEffect(() => {
+    const handleToggle = () => setMobileOpen((prev) => !prev);
+    window.addEventListener('toggle-mobile-sidebar', handleToggle);
+    return () => window.removeEventListener('toggle-mobile-sidebar', handleToggle);
+  }, []);
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [location.pathname]);
 
   let storedUser;
   try {
@@ -54,7 +72,18 @@ const navItems = [
   
   return (
     <>
-    <aside className="fixed left-0 top-14 h-[calc(100vh-3.5rem)] w-60 bg-[#fff8f3] border-r border-orange-200/70 z-40 flex flex-col justify-between py-5 px-3.5 select-none">
+      {effectiveOpen && (
+        <div
+          onClick={handleClose}
+          className="fixed inset-0 z-30 bg-[#0b1c30]/40 backdrop-blur-xs lg:hidden"
+        />
+      )}
+
+    <aside 
+    className={`fixed top-14 left-0 bottom-0 z-40 w-60 bg-[#fff8f3] border-r border-orange-200/70 flex flex-col justify-between p-4 transition-transform duration-200 ease-in-out ${
+          effectiveOpen ? "translate-x-0" : "-translate-x-full"
+        } lg:translate-x-0`}
+        >
       {/* Top Brand & Navigation */}
       <div className="flex flex-col gap-6">
 

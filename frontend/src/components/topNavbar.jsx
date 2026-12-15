@@ -31,7 +31,7 @@ function formatWIBDateTime(date) {
   return { datePart, timePart };
 }
 
-export default function TopNavbar({ title, onNotificationClick, children }) {
+export default function TopNavbar({ title, onNotificationClick, onMenuClick, children }) {
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -52,8 +52,21 @@ export default function TopNavbar({ title, onNotificationClick, children }) {
 
   return (
     <header className="fixed top-0 left-0 right-0 z-50 w-full h-14 bg-[#fff8f3]/95 backdrop-blur-md border-b border-orange-200/70 px-5 flex items-center justify-between gap-4">
+      {/* tombol menu HP */}
+    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <button
+          type="button"
+          onClick={() => {
+            if (onMenuClick) onMenuClick();
+            window.dispatchEvent(new Event('toggle-mobile-sidebar'));
+          }}
+          title="Buka Menu"
+          className="lg:hidden p-1.5 -ml-1 rounded-lg text-[#584237] hover:bg-[#ffdbca]/60 hover:text-[#0b1c30] flex items-center justify-center shrink-0"
+        >
+          <span className="material-symbols-outlined text-[22px]">menu</span>
+        </button>
       {/* logo brand + judul halaman */}
-      <div className="flex items-center gap-3 min-w-0">
+      {/* <div className="flex items-center gap-3 min-w-0"> */}
         <div className="flex items-center gap-2.5 shrink-0">
           <div className="flex items-center justify-center w-9 h-9 rounded-full bg-orange-100 border border-orange-200 shrink-0">
             <span className="material-symbols-outlined icon-filled text-[20px] text-[#f97316]">
@@ -67,8 +80,8 @@ export default function TopNavbar({ title, onNotificationClick, children }) {
 
         {title && (
           <>
-            <span className="text-slate-300">/</span>
-            <span className="text-sm font-bold text-[#0b1c30] truncate">
+            <span className="hidden sm:inline text-slate-300">/</span>
+            <span className="hidden sm:inline text-sm font-bold text-[#0b1c30] truncate">
               {title}
             </span>
           </>

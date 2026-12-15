@@ -353,7 +353,8 @@ const handleEditEmployeeSubmit = async (e) => {
 };
 
   // PATCH /api/v1/users/:id/password -> Perbarui email & kata sandi di PostgreSQL
-  const handlePasswordSubmit = async () => {
+  const handlePasswordSubmit = async (e) => {
+    e?.preventDefault();
     const isChangingPwd = passwordForm.newPassword.length > 0;
     const isChangingEmail =
       passwordForm.email.trim().toLowerCase() !==
@@ -462,7 +463,7 @@ const handleEditEmployeeSubmit = async (e) => {
       <Sidebar onOpenGuide={() => setIsGuideOpen(true)} />
 
         {/* Main Content Grid */}
-        <div className="flex-1 pl-60 pt-14 flex flex-col min-h-screen min-w-0">
+        <div className="flex-1 pl-0 lg:pl-60 pt-14 flex flex-col min-h-screen min-w-0">
         <main className="flex-1 p-8 max-w-[1440px] w-full mx-auto">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Kolom Kiri (8 Kolom): Manajemen Akun staf (Khusus Owner) */}
@@ -490,7 +491,7 @@ const handleEditEmployeeSubmit = async (e) => {
                       <span className="material-symbols-outlined text-[20px]">
                         person_add
                       </span>
-                      <span>+ Tambah Akun Staf</span>
+                      <span>Tambah Akun Staf</span>
                     </button>
                   </div>
 

@@ -162,7 +162,7 @@ export default function DashboardPage() {
       <TopNavbar title="Dashboard" />
       <Sidebar onOpenGuide={() => setIsGuideOpen(true)} />
 
-        <div className="flex-1 pl-60 pt-14 flex flex-col min-h-screen min-w-0">
+        <div className="flex-1 pl-0 lg:pl-60 pt-14 flex flex-col min-h-screen min-w-0">
         <main className="p-6 max-w-[1600px] w-full mx-auto space-y-5">
           {/* banner peringatan AI dari file terakhir */}
           {aiWarning && (
@@ -322,13 +322,13 @@ export default function DashboardPage() {
 
           {/* banner transaksi perlu diperiksa dari file terakhir */}
           <div className="rounded-2xl bg-[#ffdbca]/60 border border-[#f97316]/30 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="flex items-start gap-3.5">
+            <div className="flex items-start gap-3.5 min-w-0 flex-1">
               <div className="w-10 h-10 rounded-xl bg-[#ba1a1a]/10 text-[#ba1a1a] flex items-center justify-center shrink-0 mt-0.5">
                 <span className="material-symbols-outlined text-[22px]">
                   warning
                 </span>
               </div>
-              <div>
+              <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-baseline gap-2">
                   <h3 className="text-base font-extrabold text-[#0b1c30]">
                     {formatNumber(latestAnomalyBreakdown.totalAnomalies)}{" "}
@@ -338,12 +338,12 @@ export default function DashboardPage() {
                     ({formatNumber(latestAnomalyBreakdown.totalRows)} baris)
                   </span>
                 </div>
-                <p className="text-xs text-[#584237] mt-1">
+                <p className="text-xs text-[#584237] mt-1 leading-relaxed break-words">
                   Dari file terakhir
                   {latestAnomalyBreakdown.fileName ? (
                     <>
                     {" "}
-                      (<span className="font-mono-num font-semibold text-[#0b1c30]">
+                      (<span className="font-mono-num font-semibold text-[#0b1c30] break-all">
                         {latestAnomalyBreakdown.fileName}
                       </span>
                       )

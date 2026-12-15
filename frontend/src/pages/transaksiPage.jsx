@@ -141,7 +141,7 @@ export default function TransaksiPage() {
     <div className="bg-[#f8f9ff] text-[#0b1c30] min-h-screen flex">
       <TopNavbar title="Data Transaksi" />
       <Sidebar onOpenGuide={() => {}} />
-      <div className="flex-1 pl-60 pt-14 min-w-0">
+      <div className="flex-1 pl-0 lg:pl-60 pt-14 min-w-0">
         <main className="p-6 max-w-[1600px] mx-auto space-y-5">
           <div className="flex items-center justify-between gap-3">
             <div>

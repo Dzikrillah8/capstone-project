@@ -227,7 +227,7 @@ export default function RecapPage() {
       <TopNavbar title="Rekapitulasi" />
       <Sidebar onOpenGuide={() => setIsGuideOpen(true)} />
 
-      <div className="flex-1 pl-60 pt-14 flex flex-col min-h-screen min-w-0">
+      <div className="flex-1 pl-0 lg:pl-60 pt-14 flex flex-col min-h-screen min-w-0">
         <main className="p-6 max-w-[1600px] w-full mx-auto space-y-5">
           {/* Header Halaman & Dropdown Ekspor Laporan */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -323,8 +323,8 @@ export default function RecapPage() {
 
           {/* Filter Bar: Pill Harian / Mingguan / Bulanan + Rentang Tanggal */}
           <section className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-200/80">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="inline-flex p-1 bg-[#eff4ff] rounded-xl">
+            <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+              <div className="grid grid-cols-4 sm:inline-flex gap-1 p-1 bg-[#eff4ff] rounded-xl w-full sm:w-auto">
                 {[
                   { key: "daily", label: "Harian" },
                   { key: "weekly", label: "Mingguan" },
@@ -335,7 +335,7 @@ export default function RecapPage() {
                     key={item.key}
                     type="button"
                     onClick={() => handleChangePeriod(item.key)}
-                    className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                    className={`w-full sm:w-auto text-center px-1.5 sm:px-4 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap transition-all ${
                       reportPeriod === item.key
                         ? "bg-[#f97316] text-white shadow-sm"
                         : "text-[#584237] hover:text-[#0b1c30]"

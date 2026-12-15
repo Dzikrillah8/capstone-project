@@ -381,9 +381,18 @@ export default function UnggahPage() {
   };
 
   const handleDownloadTemplate = () => {
+    const dateStr = todayWIB(); // YYYY-MM-DD
+    const invDate = dateStr.replace(/-/g, ""); // YYYYMMDD
+
     const header =
-      "no_struk,tanggal,jam,kasir,shift,menu,qty,harga,metode_bayar,status\n";
-    const sample = `TRX-00001,${todayWIB()},14:05:00,Rina,Siang,Mango Sky,1,25000,qris,sukses\n`;
+      "tanggal,invoice,produk,harga,qty,total,metode_bayar\n";
+    const sample =
+    [
+        `${dateStr} 10:33:25,INV-${invDate}-0001,Pure Sunkiss,20000,1,20000,Tunai`,
+        `${dateStr} 10:33:25,INV-${invDate}-0001,Jus Alpukat,18000,1,18000,Tunai`,
+        `${dateStr} 10:33:33,INV-${invDate}-0002,Coco Paradise,25000,2,50000,QRIS`,
+        `${dateStr} 11:15:10,INV-${invDate}-0003,Mango Sky,25000,1,25000,Transfer`,
+      ].join("\n") + "\n";
     const blob = new Blob(["\uFEFF" + header + sample], {
       type: "text/csv;charset=utf-8;",
     });
@@ -469,7 +478,7 @@ export default function UnggahPage() {
       <TopNavbar title="Unggah Transaksi" />
       <Sidebar onOpenGuide={() => setIsGuideOpen(true)} />
 
-      <div className="flex-1 pl-60 pt-14 flex flex-col min-h-screen min-w-0">
+      <div className="flex-1 pl-0 lg:pl-60 pt-14 flex flex-col min-h-screen min-w-0">
         <main className="p-6 max-w-[1600px] w-full mx-auto space-y-6">
           {/* Banner peringatan jika layanan AI tidak aktif (Graceful Fallback) */}
           {aiWarning && (

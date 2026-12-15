@@ -118,6 +118,7 @@ async function computeDashboardMetrics(user) {
                AND anomaly_type NOT ILIKE '%empty%'
                AND anomaly_type NOT ILIKE '%tidak cocok%'
                AND anomaly_type NOT ILIKE '%mismatch%'
+               AND anomaly_type NOT ILIKE '%duplikat%'
              ))
          )::int AS "aiPatternCount"
        FROM transactions
@@ -164,10 +165,10 @@ const getDashboardSummary = async (req, res) => {
               period_label AS "periodLabel",
               created_at AS "generatedAt"
        FROM ai_summaries
-       ${req.user.role === "owner" ? "" : "WHERE created_by = $1"}
+       WHERE created_by = $1
        ORDER BY created_at DESC
        LIMIT 1`,
-      req.user.role === "owner" ? [] : [req.user.id]
+      [req.user.id]
     );
 
     return res.status(200).json({

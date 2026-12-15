@@ -119,7 +119,7 @@ export default function AuditLogPage() {
       <TopNavbar title="Log Aktivitas" />
       <Sidebar onOpenGuide={() => setIsGuideOpen(true)} />
 
-      <div className="flex-1 pl-60 pt-14 flex flex-col min-h-screen min-w-0">
+      <div className="flex-1 pl-0 lg:pl-60 pt-14 flex flex-col min-h-screen min-w-0">
         <main className="p-6 max-w-[1600px] w-full mx-auto space-y-5">
           {/* header */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -205,7 +205,7 @@ export default function AuditLogPage() {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari nama pelaku, deskripsi, IP..."
+                placeholder="Cari nama pengguna, deskripsi, IP..."
                 className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 bg-[#f8f9ff] text-xs focus:outline-none focus:border-[#f97316]"
               />
             </div>
@@ -250,7 +250,7 @@ export default function AuditLogPage() {
                 <thead>
                   <tr className="bg-[#eff4ff] text-[#584237] text-[11px] font-bold uppercase tracking-wider">
                     <th className="py-3 px-4">Waktu</th>
-                    <th className="py-3 px-4">Pelaku</th>
+                    <th className="py-3 px-4">Pengguna</th>
                     <th className="py-3 px-4">Aksi</th>
                     <th className="py-3 px-4">Objek</th>
                     <th className="py-3 px-4">Keterangan Aktivitas</th>

@@ -192,7 +192,7 @@ const prepareUpload = async (req) => {
     );
   }
 
-  const { transactions, anomalies } = normalizeRows(rawRows);
+  const { transactions, anomalies, duplicateCount } = normalizeRows(rawRows);
 
   let scoped = transactions;
   let skippedOtherDates = 0;
@@ -223,6 +223,7 @@ const prepareUpload = async (req) => {
     date: mode === "single" ? date : null,
     transactions: scoped,
     anomalies,
+    duplicateCount,
     skippedOtherDates,
     summary: summarize(scoped),
   };
@@ -251,7 +252,7 @@ const validateTransactionFile = async (req, res) => {
 const uploadTransactions = async (req, res) => {
   let client;
   try {
-    const { file, mode, date, transactions, anomalies, skippedOtherDates } =
+    const { file, mode, date, transactions, anomalies, duplicateCount, skippedOtherDates } =
       await prepareUpload(req);
 
     const sameFile = await pool.query(
@@ -334,6 +335,8 @@ const uploadTransactions = async (req, res) => {
     const aiCheck = await detectTransactionAnomalies(newTransactions);
     const itemRows = [];
     const itemAnomalies = [];
+    let inFileDuplicateCount = 0;
+
     newTransactions.forEach((t, ti) => {
       const trxId = idByKey.get(`${t.invoice}|${t.date}`);
       t.items.forEach((item, ii) => {
@@ -346,6 +349,15 @@ const uploadTransactions = async (req, res) => {
             `Total tercatat ${rupiah(item.total)} tidak sama dengan harga x qty (${rupiah(expected)}).`,
           );
         }
+
+        if (item.is_duplicate) {
+        inFileDuplicateCount += 1;
+        type = type || "Duplikat persis";
+        reasons.push(
+          `Baris item dobel persis dalam satu struk (${item.produk}, qty ${item.qty}, ${rupiah(item.harga)}).`,
+        );
+      }
+
         const ai = aiCheck.flagsByItem.get(`${ti}:${ii}`);
         if (ai) {
           type = type || ai.type;
@@ -408,7 +420,7 @@ const uploadTransactions = async (req, res) => {
 
     const combinedAnomalies = [...anomalies, ...itemAnomalies];
     const summary = summarize(newTransactions);
-    const duplicatesSkipped = transactions.length - newTransactions.length;
+    const duplicatesSkipped = transactions.length - newTransactions.length + inFileDuplicateCount;
     const status = anomalyRowCount > 0 ? "anomaly" : "success";
 
     const updated = await client.query(

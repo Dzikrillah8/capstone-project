@@ -198,6 +198,8 @@ const parseRupiah = (value) => {
 const normalizeRows = (rawRows) => {
   const anomalies = [];
   const grouped = new Map();
+  const seenLineItems = new Set();
+  let duplicateCount = 0;
 
   rawRows.forEach((raw, index) => {
     const row = index + 1;
@@ -253,9 +255,22 @@ const normalizeRows = (rawRows) => {
       return;
     }
 
+    const expectedTotal = qty * harga;
     const lineTotal =
       rawTotal !== null && rawTotal >= 0 ? rawTotal : qty * harga;
-    const key = `${invoice}|${dt.date}`;
+    const isTotalMismatch =
+      rawTotal !== null && Math.abs(rawTotal - qty * harga) > 0;
+    
+    // cek baris dobel (invoice, produk, harga, qty) dalam satu struk
+    const itemSignature = `${invoice.toLowerCase()}|${dt.date}|${produk.toLowerCase()}|${harga}|${qty}`;
+    const isExactDuplicate = seenLineItems.has(itemSignature);
+    if (!isExactDuplicate) {
+      seenLineItems.add(itemSignature);
+    } else {
+      duplicateCount += 1;
+    }
+
+      const key = `${invoice}|${dt.date}`;
     const cashier =
       String(rec.cashier ?? "")
         .trim()
@@ -283,6 +298,9 @@ const normalizeRows = (rawRows) => {
         status,
         paymentMethod,
         totalAmount: 0,
+        isAnomaly: false,
+        anomalyReasons: [],
+        anomalyType: null,
         items: [],
       };
       grouped.set(key, trx);
@@ -301,6 +319,21 @@ const normalizeRows = (rawRows) => {
       trx.time = dt.time;
     }
 
+    if (isTotalMismatch) {
+      const msg = `Total tidak cocok (${produk}: ${qty} × Rp${harga.toLocaleString("id-ID")} seharusnya Rp${expectedTotal.toLocaleString("id-ID")}, tercatat Rp${rawTotal.toLocaleString("id-ID")}).`;
+      trx.isAnomaly = true;
+      trx.anomalyReasons.push(msg);
+    }
+
+    if (isExactDuplicate) {
+      const msg = `Duplikat persis dalam satu struk (${produk}, qty ${qty}, Rp${harga.toLocaleString("id-ID")}).`;
+      trx.isAnomaly = true;
+      trx.anomalyReasons.push(msg);
+    }
+
+    trx.anomalyType =
+      trx.anomalyReasons.length > 0 ? trx.anomalyReasons.join(" | ") : null;
+
     trx.items.push({
       invoice,
       tanggal: dt.datetime,
@@ -309,12 +342,14 @@ const normalizeRows = (rawRows) => {
       qty,
       total: lineTotal,
       metode_bayar: paymentMethod,
+      is_duplicate: isExactDuplicate,
+      is_total_mismatch: isTotalMismatch,
     });
     trx.totalAmount += lineTotal;
     if (status === "void") trx.status = "void";
   });
 
-  return { transactions: [...grouped.values()], anomalies };
+  return { transactions: [...grouped.values()], anomalies, duplicateCount };
 };
 
 const filterByDate = (transactions, date) => {
