@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import Sidebar from "../components/Sidebar";
-import TopNavbar from "../components/TopNavbar";
+import Sidebar from "../components/sidebar";
+import TopNavbar from "../components/topNavbar";
 import api from "../services/api";
 
 // Helper format tanggal & angka
@@ -14,9 +14,11 @@ function getDefaultDateRange(period) {
   const dt = new Date(Date.UTC(y, m - 1, d));
 
   if (period === "weekly") {
-    dt.setUTCDate(dt.getUTCDate() - 6);
+    dt.setUTCDate(dt.getUTCDate() - 27); // 4 minggu terakhir (4 bar mingguan)
   } else if (period === "monthly") {
-    dt.setUTCDate(1);
+    dt.setUTCMonth(0, 1); // Dari awal tahun (Jan - Des = 12 bar bulanan)
+  } else if (period === "yearly") {
+    dt.setUTCFullYear(dt.getUTCFullYear() - 9, 0, 1); //10 tahun terakhir
   }
 
   return {
@@ -45,7 +47,20 @@ function formatNumber(num) {
   return new Intl.NumberFormat("id-ID").format(Number(num) || 0);
 }
 
+function getCurrentUserRole() {
+  try {
+    const raw = localStorage.getItem("user");
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed?.role || "staf";
+  } catch {
+    return "staf";
+  }
+}
+
 export default function RecapPage() {
+  const userRole = getCurrentUserRole();
+  const isOwner = userRole === "owner";
+
   const [reportPeriod, setReportPeriod] = useState("daily");
   const [dateRange, setDateRange] = useState(() =>
     getDefaultDateRange("daily")
@@ -66,6 +81,11 @@ export default function RecapPage() {
   const [productRecaps, setProductRecaps] = useState([]);
   const [paymentRecaps, setPaymentRecaps] = useState([]);
 
+  // Staf hanya boleh ekspor laporan harian (mode daily & tanggal start === end)
+  const isDailySingleDay =
+    reportPeriod === "daily" && dateRange.startDate === dateRange.endDate;
+  const canExport = isOwner || isDailySingleDay;
+
   const showToast = (msg) => {
     setToast(msg);
     setTimeout(() => setToast(""), 3000);
@@ -84,6 +104,7 @@ export default function RecapPage() {
   const handleChangePeriod = (newPeriod) => {
     setReportPeriod(newPeriod);
     setDateRange(getDefaultDateRange(newPeriod));
+    setIsExportOpen(false);
   };
 
   const fetchRecapData = useCallback(async () => {
@@ -123,6 +144,10 @@ export default function RecapPage() {
   }, [fetchRecapData]);
 
   const handleExportReport = async (format) => {
+    if (!canExport) {
+      showToast("Akun staf hanya dapat mengekspor laporan Harian (1 hari).");
+      return;
+    }
     setIsExportOpen(false);
     setIsExporting(true);
 
@@ -202,7 +227,7 @@ export default function RecapPage() {
       <TopNavbar title="Rekapitulasi" />
       <Sidebar onOpenGuide={() => setIsGuideOpen(true)} />
 
-      <div className="flex-1 pl-60 pt-14 flex flex-col min-h-screen min-w-0">
+      <div className="flex-1 pl-0 lg:pl-60 pt-14 flex flex-col min-h-screen min-w-0">
         <main className="p-6 max-w-[1600px] w-full mx-auto space-y-5">
           {/* Header Halaman & Dropdown Ekspor Laporan */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -222,7 +247,12 @@ export default function RecapPage() {
             >
               <button
                 type="button"
-                disabled={isExporting || isLoading}
+                disabled={isExporting || isLoading || !canExport}
+                title={
+                  !canExport
+                    ? "Akun staf hanya dapat mengekspor laporan harian"
+                    : "Ekspor laporan penjualan"
+                }
                 onClick={() => setIsExportOpen((prev) => !prev)}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#f97316] hover:opacity-95 disabled:opacity-50 text-white font-bold text-xs shadow-sm transition-opacity"
               >
@@ -235,7 +265,7 @@ export default function RecapPage() {
                 </span>
               </button>
 
-              {isExportOpen && (
+              {isExportOpen && canExport && (
                 <div className="absolute right-0 mt-2 w-52 bg-white rounded-xl shadow-lg border border-slate-100 p-1.5 z-30">
                   <button
                     type="button"
@@ -274,20 +304,38 @@ export default function RecapPage() {
             </div>
           </div>
 
+          {/* Banner Peringatan Hak Akses Staf */}
+          {!isOwner && (
+            <div className="flex items-start sm:items-center gap-3 px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">
+              <span className="material-symbols-outlined text-[20px] text-amber-600 shrink-0 mt-0.5 sm:mt-0">
+                info
+              </span>
+              <p className="leading-relaxed">
+                <strong>Mode Akses Staf:</strong> Halaman ini hanya menampilkan
+                rekap dari berkas transaksi yang Anda unggah sendiri, dan fitur{" "}
+                <strong>Ekspor Laporan</strong> hanya tersedia untuk periode{" "}
+                <strong>Harian</strong> (1 tanggal). Hubungi{" "}
+                <strong>Owner</strong> untuk ekspor laporan mingguan, bulanan,
+                atau tahunan.
+              </p>
+            </div>
+          )}
+
           {/* Filter Bar: Pill Harian / Mingguan / Bulanan + Rentang Tanggal */}
           <section className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-4 rounded-2xl shadow-sm border border-slate-200/80">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="inline-flex p-1 bg-[#eff4ff] rounded-xl">
+            <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+              <div className="grid grid-cols-4 sm:inline-flex gap-1 p-1 bg-[#eff4ff] rounded-xl w-full sm:w-auto">
                 {[
                   { key: "daily", label: "Harian" },
                   { key: "weekly", label: "Mingguan" },
                   { key: "monthly", label: "Bulanan" },
+                  { key: "yearly", label: "Tahunan" },
                 ].map((item) => (
                   <button
                     key={item.key}
                     type="button"
                     onClick={() => handleChangePeriod(item.key)}
-                    className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                    className={`w-full sm:w-auto text-center px-1.5 sm:px-4 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap transition-all ${
                       reportPeriod === item.key
                         ? "bg-[#f97316] text-white shadow-sm"
                         : "text-[#584237] hover:text-[#0b1c30]"
@@ -299,9 +347,9 @@ export default function RecapPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 bg-[#eff4ff] px-3.5 py-1.5 rounded-xl border border-slate-200/70">
-                <span className="material-symbols-outlined text-[18px] text-[#f97316]">
+                {/* <span className="material-symbols-outlined text-[18px] text-[#f97316]">
                   date_range
-                </span>
+                </span> */}
                 <input
                   type="date"
                   value={dateRange.startDate}
@@ -403,8 +451,10 @@ export default function RecapPage() {
                     ? "tanggal"
                     : reportPeriod === "weekly"
                     ? "minggu"
-                    : "bulan"}{" "}
-                  • Sumbu Y: total pendapatan
+                    : reportPeriod === "monthly"
+                    ? "bulan"
+                    : "tahun"}{" "}
+                  - Sumbu Y: total pendapatan
                 </p>
               </div>
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#584237]">
@@ -466,12 +516,12 @@ export default function RecapPage() {
                   <h2 className="text-base font-extrabold text-[#0b1c30] tracking-tight">
                     Rekap per Produk{" "}
                     <span className="text-xs font-semibold text-[#584237]">
-                      (menu terlaris di atas)
+                      (menu terjual terbanyak di atas)
                     </span>
                   </h2>
                 </div>
                 <span className="px-2.5 py-1 rounded-full bg-[#ffdbca] text-[#9d4300] text-[10px] font-bold uppercase tracking-wider">
-                  Urut Qty Terbanyak
+                  Jumlah terbanyak
                 </span>
               </div>
 
@@ -548,7 +598,7 @@ export default function RecapPage() {
                   Per Metode Bayar
                 </h2>
                 <p className="text-xs text-[#584237]">
-                  Proporsi dan nominal penerimaan per saluran
+                  Persentase dan total nominal per metode pembayaran
                 </p>
               </div>
 

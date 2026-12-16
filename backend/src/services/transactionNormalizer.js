@@ -4,9 +4,71 @@ const REQUIRED_COLUMNS = [
   "produk",
   "harga",
   "qty",
-  "total",
   "metode_bayar",
 ];
+
+const HEADER_ALIASES = {
+  no_struk: "invoice",
+  nomor_struk: "invoice",
+  no_nota: "invoice",
+  nomor_nota: "invoice",
+  struk: "invoice",
+  menu: "produk",
+  nama_produk: "produk",
+  nama_menu: "produk",
+  item: "produk",
+  waktu: "jam",
+  jam_transaksi: "jam",
+  jumlah: "qty",
+  kasir: "cashier",
+  nama_kasir: "cashier",
+  harga_satuan: "harga",
+  total_bayar: "total",
+  subtotal: "total",
+  metode: "metode_bayar",
+  metode_pembayaran: "metode_bayar",
+};
+
+const normalizeKey = (key) =>
+  String(key ?? "")
+    .replace(/^\uFEFF/, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+
+const canonicalKey = (key) => {
+  const normalized = normalizeKey(key);
+  return HEADER_ALIASES[normalized] || normalized;
+};
+
+// Kembalikan daftar kolom wajib yang belum ada (mendukung nama kolom lama).
+const missingColumns = (columns) => {
+  const available = new Set(columns.map(canonicalKey));
+  return REQUIRED_COLUMNS.filter((col) => !available.has(col));
+};
+
+const canonicalizeRow = (raw) => {
+  const row = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const canonical = canonicalKey(key);
+    if (
+      row[canonical] === undefined ||
+      row[canonical] === "" ||
+      row[canonical] == null
+    ) {
+      row[canonical] = value;
+    }
+  }
+  // Gabungkan tanggal dan jam terpisah (format ekspor POS lama) bila perlu.
+  if (
+    row.tanggal != null &&
+    row.jam != null &&
+    !/\d{1,2}[:.]\d{2}/.test(String(row.tanggal))
+  ) {
+    row.tanggal = `${String(row.tanggal).trim()} ${String(row.jam).trim()}`;
+  }
+  return row;
+};
 
 const PAYMENT_ALIASES = {
   tunai: "Tunai",
@@ -17,7 +79,6 @@ const PAYMENT_ALIASES = {
   "kartu debit": "Transfer",
 };
 // const PAYMENT_LABELS = { tunai: "TUNAI", qris: "QRIS", debit: "DEBIT" };
-
 
 const pad = (n) => String(n).padStart(2, "0");
 
@@ -76,7 +137,7 @@ const parseDateTime = (value) => {
 
   const text = String(value ?? "").trim();
   const match = text.match(
-    /^(\d{2,4})[-/](\d{1,2})[-/](\d{2,4})(?:\s+(\d{1,2})[:.](\d{2})(?::(\d{2}))?)?$/
+    /^(\d{2,4})[-/](\d{1,2})[-/](\d{2,4})(?:\s+(\d{1,2})[:.](\d{2})(?::(\d{2}))?)?$/,
   );
   if (!match) return null;
 
@@ -137,24 +198,27 @@ const parseRupiah = (value) => {
 const normalizeRows = (rawRows) => {
   const anomalies = [];
   const grouped = new Map();
+  const seenLineItems = new Set();
+  let duplicateCount = 0;
 
   rawRows.forEach((raw, index) => {
     const row = index + 1;
-    const invoice = String(raw.invoice ?? "")
+    const rec = canonicalizeRow(raw);
+    const invoice = String(rec.invoice ?? "")
       .trim()
       .replace(/^#/, "")
       .slice(0, 50);
-    const produk = String(raw.produk ?? "")
+    const produk = String(rec.produk ?? "")
       .trim()
       .slice(0, 150);
-    const dt = parseDateTime(raw.tanggal);
-    const qtyNum = Number(raw.qty);
+    const dt = parseDateTime(rec.tanggal);
+    const qtyNum = Number(rec.qty);
     const qty = Number.isFinite(qtyNum) ? Math.round(qtyNum) : NaN;
-    const harga = parseRupiah(raw.harga);
-    const rawTotal = parseRupiah(raw.total);
+    const harga = parseRupiah(rec.harga);
+    const rawTotal = parseRupiah(rec.total);
     const paymentMethod =
       PAYMENT_ALIASES[
-        String(raw.metode_bayar ?? "")
+        String(rec.metode_bayar ?? "")
           .trim()
           .toLowerCase()
       ];
@@ -167,15 +231,60 @@ const normalizeRows = (rawRows) => {
       reason = "Qty harus bilangan bulat lebih dari 0.";
     else if (harga === null || harga < 0) reason = "Harga tidak valid.";
     else if (!paymentMethod)
-      reason = `Metode bayar "${raw.metode_bayar ?? ""}" tidak dikenali.`;
+      reason = `Metode bayar "${rec.metode_bayar ?? ""}" tidak dikenali.`;
 
     if (reason) {
-      anomalies.push({ row, invoice: invoice || null, reason });
+      // Simpan juga data mentah baris agar modal "Perbaiki" dapat menampilkan
+      // kolom yang sama dengan tabel transaksi anomali (tanggal, produk, dst).
+      anomalies.push({
+        row,
+        invoice: invoice || null,
+        reason,
+        tanggal: String(rec.tanggal ?? "").trim() || null,
+        produk: produk || String(rec.produk ?? "").trim() || null,
+        qty: Number.isFinite(qtyNum) ? qtyNum : null,
+        harga: harga === null ? null : harga,
+        total:
+          rawTotal !== null
+            ? rawTotal
+            : harga !== null && Number.isFinite(qtyNum)
+              ? harga * qtyNum
+              : null,
+        metode_bayar: String(rec.metode_bayar ?? "").trim() || null,
+      });
       return;
     }
 
-    const lineTotal = rawTotal !== null && rawTotal >= 0 ? rawTotal : qty * harga;
-    const key = `${invoice}|${dt.date}`;
+    const expectedTotal = qty * harga;
+    const lineTotal =
+      rawTotal !== null && rawTotal >= 0 ? rawTotal : qty * harga;
+    const isTotalMismatch =
+      rawTotal !== null && Math.abs(rawTotal - qty * harga) > 0;
+    
+    // cek baris dobel (invoice, produk, harga, qty) dalam satu struk
+    const itemSignature = `${invoice.toLowerCase()}|${dt.date}|${produk.toLowerCase()}|${harga}|${qty}`;
+    const isExactDuplicate = seenLineItems.has(itemSignature);
+    if (!isExactDuplicate) {
+      seenLineItems.add(itemSignature);
+    } else {
+      duplicateCount += 1;
+    }
+
+      const key = `${invoice}|${dt.date}`;
+    const cashier =
+      String(rec.cashier ?? "")
+        .trim()
+        .slice(0, 100) || "Kasir";
+    const shift =
+      String(rec.shift ?? "")
+        .trim()
+        .slice(0, 100) || null;
+    const status =
+      String(rec.status ?? "sukses")
+        .trim()
+        .toLowerCase() === "void"
+        ? "void"
+        : "sukses";
 
     let trx = grouped.get(key);
     if (!trx) {
@@ -184,8 +293,14 @@ const normalizeRows = (rawRows) => {
         tanggal: dt.datetime,
         date: dt.date,
         time: dt.time,
+        cashier,
+        shift,
+        status,
         paymentMethod,
         totalAmount: 0,
+        isAnomaly: false,
+        anomalyReasons: [],
+        anomalyType: null,
         items: [],
       };
       grouped.set(key, trx);
@@ -204,6 +319,21 @@ const normalizeRows = (rawRows) => {
       trx.time = dt.time;
     }
 
+    if (isTotalMismatch) {
+      const msg = `Total tidak cocok (${produk}: ${qty} × Rp${harga.toLocaleString("id-ID")} seharusnya Rp${expectedTotal.toLocaleString("id-ID")}, tercatat Rp${rawTotal.toLocaleString("id-ID")}).`;
+      trx.isAnomaly = true;
+      trx.anomalyReasons.push(msg);
+    }
+
+    if (isExactDuplicate) {
+      const msg = `Duplikat persis dalam satu struk (${produk}, qty ${qty}, Rp${harga.toLocaleString("id-ID")}).`;
+      trx.isAnomaly = true;
+      trx.anomalyReasons.push(msg);
+    }
+
+    trx.anomalyType =
+      trx.anomalyReasons.length > 0 ? trx.anomalyReasons.join(" | ") : null;
+
     trx.items.push({
       invoice,
       tanggal: dt.datetime,
@@ -212,11 +342,14 @@ const normalizeRows = (rawRows) => {
       qty,
       total: lineTotal,
       metode_bayar: paymentMethod,
+      is_duplicate: isExactDuplicate,
+      is_total_mismatch: isTotalMismatch,
     });
     trx.totalAmount += lineTotal;
+    if (status === "void") trx.status = "void";
   });
 
-  return { transactions: [...grouped.values()], anomalies };
+  return { transactions: [...grouped.values()], anomalies, duplicateCount };
 };
 
 const filterByDate = (transactions, date) => {
@@ -247,12 +380,15 @@ const summarize = (transactions) => {
       ? `${times[0].slice(0, 5)} - ${times[times.length - 1].slice(0, 5)}`
       : "-",
     methods,
-    voids: [],
+    voids: transactions
+      .filter((t) => t.status === "void")
+      .map((t) => t.invoice),
   };
 };
 
 module.exports = {
   REQUIRED_COLUMNS,
+  missingColumns,
   parseDate,
   parseDateTime,
   normalizeRows,

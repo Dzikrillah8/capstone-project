@@ -1,24 +1,37 @@
 const pool = require("../config/db");
+const { isValidDateString } = require("../utils/dateValidation");
 
 // GET /api/v1/audit-logs
 const getAuditLogs = async (req, res) => {
   try {
-    const {
-      page = 1,
-      limit = 15,
-      search = "",
-      action = "",
-      entityType = "",
-      startDate = "",
-      endDate = "",
-    } = req.query;
+    const search = String(req.query.search ?? "").trim();
+    const action = String(req.query.action ?? "");
+    const entityType = String(req.query.entityType ?? "");
+    const startDate = String(req.query.startDate ?? "");
+    const endDate = String(req.query.endDate ?? "");
 
-    const offset = (Math.max(Number(page), 1) - 1) * Number(limit);
+    // Tolak tanggal yang tidak valid agar tidak menjadi error 500 saat cast SQL.
+    if (!isValidDateString(startDate) || !isValidDateString(endDate)) {
+      return res.status(400).json({
+        status: "fail",
+        errorCode: "VALIDATION_ERROR",
+        message: "Format tanggal harus YYYY-MM-DD.",
+      });
+    }
+
+    const pageNum = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limitNum = Math.min(
+      Math.max(parseInt(req.query.limit, 10) || 15, 1),
+      100
+    );
+    const offset = (pageNum - 1) * limitNum;
     const conditions = [];
     const params = [];
 
-    if (search.trim()) {
-      params.push(`%${search.trim()}%`);
+    if (search) {
+      // Escape karakter wildcard agar pencarian diperlakukan sebagai teks biasa.
+      const escaped = search.replace(/[\\%_]/g, "\\$&");
+      params.push(`%${escaped}%`);
       conditions.push(
         `(actor_name ILIKE $${params.length} OR description ILIKE $${params.length} OR entity_id ILIKE $${params.length} OR ip_address ILIKE $${params.length})`
       );
@@ -62,7 +75,7 @@ const getAuditLogs = async (req, res) => {
          ${whereSql}
          ORDER BY created_at DESC
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-        [...params, Number(limit), offset]
+        [...params, limitNum, offset]
       ),
       pool.query(`SELECT COUNT(*)::int AS total FROM audit_logs ${whereSql}`, params),
       pool.query(`
@@ -84,10 +97,10 @@ const getAuditLogs = async (req, res) => {
         logs: logsRes.rows,
         todayStats: statsRes.rows[0],
         pagination: {
-          page: Number(page),
-          limit: Number(limit),
+          page: pageNum,
+          limit: limitNum,
           total,
-          totalPages: Math.max(Math.ceil(total / Number(limit)), 1),
+          totalPages: Math.max(Math.ceil(total / limitNum), 1),
         },
       },
     });

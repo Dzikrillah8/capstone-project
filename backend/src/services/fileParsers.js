@@ -1,6 +1,7 @@
 const { parse } = require("csv-parse/sync");
 const ExcelJS = require("exceljs");
 const initSqlJs = require('sql.js');
+const { missingColumns } = require("./transactionNormalizer");
 
 const normalizeHeader = (value) =>
   String(value ?? "")

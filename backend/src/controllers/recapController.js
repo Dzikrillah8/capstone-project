@@ -1,10 +1,88 @@
+const { recordAuditLog } = require("../services/auditLogger");
 const pool = require("../config/db");
 const XLSX = require("xlsx");
 const PDFDocument = require("pdfkit");
+const AppError = require("../utils/appError");
+const { isValidDateString } = require("../utils/dateValidation");
+
+function getPeriodNameIndo(period) {
+  const map = {
+    daily: "Harian",
+    weekly: "Mingguan",
+    monthly: "Bulanan",
+    yearly: "Tahunan",
+  };
+  return map[period] || period;
+}
+
+function sendRecapError(res, err, label, fallbackMessage) {
+  if (err instanceof AppError) {
+    return res.status(err.statusCode).json({
+      status: "fail",
+      errorCode: err.errorCode,
+      message: err.message,
+    });
+  }
+  console.error(`${label}:`, err);
+  return res.status(500).json({
+    status: "error",
+    message: fallbackMessage,
+  });
+}
+
+// helper ekspor pdf
+const BULAN_ID = [
+  "Januari",
+  "Februari",
+  "Maret",
+  "April",
+  "Mei",
+  "Juni",
+  "Juli",
+  "Agustus",
+  "September",
+  "Oktober",
+  "November",
+  "Desember",
+];
+
+function formatTanggalIndo(isoDate) {
+  if (!isoDate || isoDate === "-") return "-";
+  const clean = String(isoDate).slice(0, 10);
+  const [y, m, d] = clean.split("-").map(Number);
+  if (!y || !m || !d || !BULAN_ID[m - 1]) return clean;
+  return `${d} ${BULAN_ID[m - 1]} ${y}`;
+}
+
+function formatPeriodeIndo(startDate, endDate) {
+  const startLabel = formatTanggalIndo(startDate);
+  const endLabel = formatTanggalIndo(endDate);
+  if (startDate === endDate) return startLabel;
+  return `${startLabel} – ${endLabel}`;
+}
+
+function getPeriodBadgeLabel(period) {
+  const map = {
+    daily: "LAPORAN HARIAN",
+    weekly: "LAPORAN MINGGUAN",
+    monthly: "LAPORAN BULANAN",
+    yearly: "LAPORAN TAHUNAN",
+  };
+  return map[period] || "LAPORAN PENJUALAN";
+}
 
 function buildRecapFilters(req) {
   const { period = "daily", startDate, endDate } = req.query;
   const isOwner = req.user.role === "owner";
+
+  // Cegah error cast SQL bila tanggal tidak valid / bukan string.
+  if (!isValidDateString(startDate) || !isValidDateString(endDate)) {
+    throw new AppError(
+      400,
+      "VALIDATION_ERROR",
+      "Format tanggal harus YYYY-MM-DD."
+    );
+  }
 
   // Hanya transaksi sukses dan tidak ditandai perlu diperiksa
   const conditions = ["t.is_anomaly = FALSE", "t.status = 'sukses'"];
@@ -61,16 +139,20 @@ const getRecap = async (req, res) => {
       totalQtySold: Number(kpiRes.rows[0].totalQtySold || 0),
     };
 
-    // Grafik Penjualan per Periode (Harian / Mingguan / Bulanan)
+    // Grafik Penjualan per Periode (Harian / Mingguan / Bulanan / Tahunan)
     const bucketExpr =
-      period === "monthly"
+      period === "yearly"
+        ? `TO_CHAR(DATE_TRUNC('year', t.transaction_date), 'YYYY')`
+        : period === "monthly"
         ? `TO_CHAR(DATE_TRUNC('month', t.transaction_date), 'Mon YYYY')`
         : period === "weekly"
         ? `'Mg ' || TO_CHAR(DATE_TRUNC('week', t.transaction_date), 'DD/MM')`
         : `TO_CHAR(t.transaction_date, 'DD/MM')`;
 
     const orderExpr =
-      period === "monthly"
+      period === "yearly"
+        ? `DATE_TRUNC('year', t.transaction_date)`
+        : period === "monthly"
         ? `DATE_TRUNC('month', t.transaction_date)`
         : period === "weekly"
         ? `DATE_TRUNC('week', t.transaction_date)`
@@ -155,18 +237,31 @@ const getRecap = async (req, res) => {
       },
     });
   } catch (err) {
-    console.error("Get recap error:", err);
-    return res.status(500).json({
-      status: "error",
-      message: "Gagal memuat data rekapitulasi.",
-    });
+    return sendRecapError(
+      res,
+      err,
+      "Get recap error",
+      "Gagal memuat data rekapitulasi."
+    );
   }
 };
+
+function assertCanExportRecap(req, period, startDate, endDate) {
+  if (req.user.role !== "owner" && (period !== "daily" || startDate !== endDate)) {
+    throw new AppError(
+      403,
+      "FORBIDDEN_EXPORT",
+      "Akun staf hanya diizinkan mengekspor laporan periode Harian (1 tanggal)."
+    );
+  }
+}
 
 // 2. GET /api/v1/recap/export/excel
 const exportRecapExcel = async (req, res) => {
   try {
-    const { startDate, endDate, whereSql, params } = buildRecapFilters(req);
+    const { period = "daily", startDate, endDate, whereSql, params } =
+      buildRecapFilters(req);
+    assertCanExportRecap(req, period, startDate, endDate);
 
     const [productRes, paymentRes] = await Promise.all([
       pool.query(
@@ -219,20 +314,44 @@ const exportRecapExcel = async (req, res) => {
       "Content-Disposition",
       `attachment; filename="Rekap_Penjualan_${startDate}_sd_${endDate}.xlsx"`
     );
+
+    const filename = `Rekap_Penjualan_${startDate}_sd_${endDate}.xlsx`;
+
+    await recordAuditLog({
+      req,
+      actor: req.user,
+      action: "EXPORT_REPORT",
+      entityType: "REPORT",
+      entityId: filename,
+      description: `${req.user.name} (${req.user.role}) mengekspor laporan Excel (${getPeriodNameIndo(period)}) untuk periode ${formatPeriodeIndo(startDate, endDate)}.`,
+    });
+
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${filename}"`
+    );
+
     return res.send(buffer);
   } catch (err) {
-    console.error("Export Excel error:", err);
-    return res.status(500).json({
-      status: "error",
-      message: "Gagal mengekspor laporan Excel.",
-    });
+    return sendRecapError(
+      res,
+      err,
+      "Export Excel error",
+      "Gagal mengekspor laporan Excel."
+    );
   }
 };
 
 // 3. GET /api/v1/recap/export/csv
 const exportRecapCsv = async (req, res) => {
   try {
-    const { startDate, endDate, whereSql, params } = buildRecapFilters(req);
+    const { period = "daily", startDate, endDate, whereSql, params } =
+      buildRecapFilters(req);
+    assertCanExportRecap(req, period, startDate, endDate);
 
     const rawRes = await pool.query(
       `SELECT
@@ -261,20 +380,41 @@ const exportRecapCsv = async (req, res) => {
       "Content-Disposition",
       `attachment; filename="Slip_Raw_POS_${startDate}_sd_${endDate}.csv"`
     );
+
+    const filename = `Slip_Raw_POS_${startDate}_sd_${endDate}.csv`;
+
+    await recordAuditLog({
+      req,
+      actor: req.user,
+      action: "EXPORT_REPORT",
+      entityType: "REPORT",
+      entityId: filename,
+      description: `${req.user.name} (${req.user.role}) mengekspor laporan Slip Raw POS CSV (${getPeriodNameIndo(period)}) untuk periode ${formatPeriodeIndo(startDate, endDate)}.`,
+    });
+
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${filename}"`
+    );
+
     return res.send("\uFEFF" + csvContent);
   } catch (err) {
-    console.error("Export CSV error:", err);
-    return res.status(500).json({
-      status: "error",
-      message: "Gagal mengekspor Slip Raw POS (CSV).",
-    });
+    return sendRecapError(
+      res,
+      err,
+      "Export CSV error",
+      "Gagal mengekspor Slip Raw POS (CSV)."
+    );
   }
 };
 
 // 4. GET /api/v1/recap/export/pdf
 const exportRecapPdf = async (req, res) => {
   try {
-    const { startDate, endDate, whereSql, params } = buildRecapFilters(req);
+    const { period = "daily", startDate, endDate, whereSql, params } =
+      buildRecapFilters(req);
+    assertCanExportRecap(req, period, startDate, endDate);
 
     const [kpiRes, productRes, paymentRes] = await Promise.all([
       pool.query(
@@ -319,8 +459,38 @@ const exportRecapPdf = async (req, res) => {
       ),
     ]);
 
-    const kpi = kpiRes.rows[0];
+    const kpi = {
+      totalRevenue: Number(kpiRes.rows[0]?.totalRevenue || 0),
+      totalTransactions: Number(kpiRes.rows[0]?.totalTransactions || 0),
+      totalQtySold: Number(kpiRes.rows[0]?.totalQtySold || 0),
+    };
     const fmtRp = (v) => `Rp ${Number(v || 0).toLocaleString("id-ID")}`;
+    const fmtNum = (v) => Number(v || 0).toLocaleString("id-ID");
+
+    const formatMethodLabel = (m) => {
+      const lower = String(m).toLowerCase();
+      if (lower === "qris") return "QRIS";
+      if (lower === "tunai") return "Tunai";
+      if (lower === "transfer") return "Transfer";
+      if (lower === "debit") return "Debit";
+      return m;
+    };
+
+    const COLORS = {
+      navy: "#0b1c30",
+      orange: "#f97316",
+      orangeSoft: "#ffedd5",
+      orangeDark: "#9d4300",
+      brownText: "#584237",
+      surfaceBg: "#eff4ff",
+      zebraBg: "#f8f9ff",
+      border: "#e2e8f0",
+      emerald: "#006c49",
+      emeraldSoft: "#ecfdf5",
+      sky: "#006591",
+      skySoft: "#f0f9ff",
+      white: "#ffffff",
+    };
 
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader(
@@ -331,78 +501,448 @@ const exportRecapPdf = async (req, res) => {
     const doc = new PDFDocument({ margin: 40, size: "A4" });
     doc.pipe(res);
 
+    const pageLeft = 40;
+    const pageRight = doc.page.width - 40;
+    const contentWidth = pageRight - pageLeft; // 515.28 pt
+    let y = 40;
+
     doc
-      .fontSize(16)
+      .roundedRect(pageLeft, y, contentWidth, 74, 10)
+      .fillAndStroke(COLORS.white, COLORS.border);
+
+    // Strip aksen oranye di sisi kiri header
+    doc.rect(pageLeft, y, 6, 74).fill(COLORS.orange);
+
+    // Badge Jenis Laporan di pojok kanan atas header
+    const badgeText = getPeriodBadgeLabel(period);
+    doc
+      .roundedRect(pageRight - 132, y + 14, 118, 20, 6)
+      .fill(COLORS.orangeSoft);
+    doc
+      .fillColor(COLORS.orangeDark)
       .font("Helvetica-Bold")
-      .text("Sun Orange Caravan — Rekapitulasi Penjualan");
-    doc
-      .fontSize(10)
-      .font("Helvetica")
-      .fillColor("#555555")
-      .text(`Periode: ${startDate} s/d ${endDate}`);
-    doc.moveDown(1);
-
-    doc
-      .fillColor("#000000")
-      .fontSize(11)
-      .font("Helvetica-Bold")
-      .text("Ringkasan Utama");
-    doc
-      .font("Helvetica")
-      .fontSize(10)
-      .text(`• Total Pendapatan  : ${fmtRp(kpi.totalRevenue)}`)
-      .text(
-        `• Jumlah Transaksi  : ${Number(kpi.totalTransactions).toLocaleString("id-ID")} transaksi`
-      )
-      .text(
-        `• Total Qty Terjual : ${Number(kpi.totalQtySold).toLocaleString("id-ID")} cup`
-      );
-    doc.moveDown(1);
-
-    doc.fontSize(11).font("Helvetica-Bold").text("Per Metode Bayar");
-    doc.font("Helvetica").fontSize(10);
-    if (paymentRes.rows.length === 0) {
-      doc.text("- Tidak ada data");
-    } else {
-      paymentRes.rows.forEach((p) => {
-        doc.text(`• ${p.method}: ${fmtRp(p.revenue)}`);
-      });
-    }
-    doc.moveDown(1);
-
-    doc
-      .fontSize(11)
-      .font("Helvetica-Bold")
-      .text("Rekap per Produk (Menu Terlaris)");
-    doc.moveDown(0.4);
-    doc.font("Helvetica").fontSize(10);
-    if (productRes.rows.length === 0) {
-      doc.text("- Tidak ada data penjualan produk");
-    } else {
-      productRes.rows.forEach((item, idx) => {
-        doc.text(
-          `${idx + 1}. ${item.productName} — ${item.qty} cup (${fmtRp(item.revenue)})`
-        );
-      });
-    }
-
-    doc.moveDown(1.5);
-    doc
       .fontSize(8)
-      .fillColor("#666666")
+      .text(badgeText, pageRight - 132, y + 20, {
+        width: 118,
+        align: "center",
+      });
+
+      // Judul & Subjudul
+    doc
+      .fillColor(COLORS.navy)
+      .font("Helvetica-Bold")
+      .fontSize(15)
+      .text("Sun Orange Caravan", pageLeft + 18, y + 14);
+
+    doc
+      .fillColor(COLORS.brownText)
+      .font("Helvetica")
+      .fontSize(9.5)
+      .text("Rekapitulasi Penjualan & Performa Menu", pageLeft + 18, y + 34);
+
+    doc
+      .fillColor(COLORS.navy)
+      .font("Helvetica-Bold")
+      .fontSize(9.5)
       .text(
-        '* Hanya transaksi yang tidak ditandai "perlu diperiksa" yang dihitung.'
+        `Periode: ${formatPeriodeIndo(startDate, endDate)}`,
+        pageLeft + 18,
+        y + 51
       );
+
+    // Info pencetak di kanan bawah header
+    const printedAt = new Date().toLocaleString("id-ID", {
+      timeZone: "Asia/Jakarta",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    doc
+      .fillColor(COLORS.brownText)
+      .font("Helvetica")
+      .fontSize(7.5)
+      .text(`Dicetak: ${printedAt} WIB`, pageRight - 190, y + 52, {
+        width: 176,
+        align: "right",
+      });
+
+    y += 90;
+
+    // =========================================================
+    // 2. KARTU KPI UTAMA (3 KOLOM SEJAJAR SEPERTI WEB)
+    // =========================================================
+    const gap = 10;
+    const cardW = (contentWidth - gap * 2) / 3;
+    const cardH = 64;
+
+    const kpiCards = [
+      {
+        title: "TOTAL PENDAPATAN",
+        value: fmtRp(kpi.totalRevenue),
+        accent: COLORS.emerald,
+        bg: COLORS.emeraldSoft,
+      },
+      {
+        title: "JUMLAH TRANSAKSI",
+        value: `${fmtNum(kpi.totalTransactions)} struk`,
+        accent: COLORS.sky,
+        bg: COLORS.skySoft,
+      },
+      {
+        title: "TOTAL QTY TERJUAL",
+        value: `${fmtNum(kpi.totalQtySold)} cup`,
+        accent: COLORS.orange,
+        bg: COLORS.orangeSoft,
+      },
+    ];
+
+    kpiCards.forEach((card, i) => {
+      const cx = pageLeft + i * (cardW + gap);
+      doc
+        .roundedRect(cx, y, cardW, cardH, 8)
+        .fillAndStroke(COLORS.white, COLORS.border);
+
+      // Garis aksen atas tipis
+      doc.rect(cx + 12, y + 10, 22, 3).fill(card.accent);
+
+      doc
+        .fillColor(COLORS.brownText)
+        .font("Helvetica-Bold")
+        .fontSize(7.5)
+        .text(card.title, cx + 12, y + 19, { width: cardW - 24 });
+
+      doc
+        .fillColor(COLORS.navy)
+        .font("Helvetica-Bold")
+        .fontSize(13.5)
+        .text(card.value, cx + 12, y + 34, { width: cardW - 24 });
+    });
+
+    y += cardH + 18;
+
+    // =========================================================
+    // 3. TABEL PER METODE BAYAR
+    // =========================================================
+    doc
+      .fillColor(COLORS.navy)
+      .font("Helvetica-Bold")
+      .fontSize(11)
+      .text("Ringkasan per Metode Pembayaran", pageLeft, y);
+    y += 16;
+
+    // Header Tabel Metode Bayar
+    const payRowH = 24;
+    doc.rect(pageLeft, y, contentWidth, payRowH).fill(COLORS.surfaceBg);
+    doc
+      .fillColor(COLORS.brownText)
+      .font("Helvetica-Bold")
+      .fontSize(8)
+      .text("METODE BAYAR", pageLeft + 12, y + 8, { width: 180 })
+      .text("TRANSAKSI", pageLeft + 200, y + 8, { width: 80, align: "center" })
+      .text("PROPORSI", pageLeft + 290, y + 8, { width: 80, align: "center" })
+      .text("PENDAPATAN", pageLeft + 380, y + 8, {
+        width: contentWidth - 392,
+        align: "right",
+      });
+    y += payRowH;
+
+    if (paymentRes.rows.length === 0) {
+      doc
+        .rect(pageLeft, y, contentWidth, 26)
+        .fillAndStroke(COLORS.white, COLORS.border);
+      doc
+        .fillColor(COLORS.brownText)
+        .font("Helvetica")
+        .fontSize(8.5)
+        .text("Belum ada data metode pembayaran.", pageLeft + 12, y + 8);
+      y += 26;
+    } else {
+      paymentRes.rows.forEach((p, idx) => {
+        const rev = Number(p.revenue || 0);
+        const pct =
+          kpi.totalRevenue > 0
+            ? ((rev / kpi.totalRevenue) * 100).toFixed(1)
+            : "0.0";
+        const rowBg = idx % 2 === 1 ? COLORS.zebraBg : COLORS.white;
+
+        doc.rect(pageLeft, y, contentWidth, payRowH).fill(rowBg);
+        doc
+          .moveTo(pageLeft, y + payRowH)
+          .lineTo(pageRight, y + payRowH)
+          .strokeColor(COLORS.border)
+          .lineWidth(0.5)
+          .stroke();
+
+        doc
+          .fillColor(COLORS.navy)
+          .font("Helvetica-Bold")
+          .fontSize(8.5)
+          .text(formatMethodLabel(p.method), pageLeft + 12, y + 7, {
+            width: 180,
+          });
+
+        doc
+          .fillColor(COLORS.brownText)
+          .font("Helvetica")
+          .fontSize(8.5)
+          .text(`${fmtNum(p.txCount)}x`, pageLeft + 200, y + 7, {
+            width: 80,
+            align: "center",
+          })
+          .text(`${pct}%`, pageLeft + 290, y + 7, {
+            width: 80,
+            align: "center",
+          });
+
+        doc
+          .fillColor(COLORS.navy)
+          .font("Helvetica-Bold")
+          .fontSize(8.5)
+          .text(fmtRp(rev), pageLeft + 380, y + 7, {
+            width: contentWidth - 392,
+            align: "right",
+          });
+
+        y += payRowH;
+      });
+    }
+
+    y += 18;
+
+    // =========================================================
+    // 4. TABEL REKAP PER PRODUK (MENU TERLARIS)
+    // =========================================================
+    const drawProductTableHeader = (topY) => {
+      doc
+        .fillColor(COLORS.navy)
+        .font("Helvetica-Bold")
+        .fontSize(11)
+        .text("Rekap per Produk (Menu Terlaris)", pageLeft, topY);
+
+      const headerY = topY + 16;
+      doc.rect(pageLeft, headerY, contentWidth, 24).fill(COLORS.surfaceBg);
+      doc
+        .fillColor(COLORS.brownText)
+        .font("Helvetica-Bold")
+        .fontSize(8)
+        .text("#", pageLeft + 10, headerY + 8, { width: 26, align: "center" })
+        .text("NAMA PRODUK", pageLeft + 46, headerY + 8, { width: 230 })
+        .text("QTY TERJUAL", pageLeft + 285, headerY + 8, {
+          width: 85,
+          align: "center",
+        })
+        .text("PENDAPATAN", pageLeft + 380, headerY + 8, {
+          width: contentWidth - 392,
+          align: "right",
+        });
+
+      return headerY + 24;
+    };
+
+    y = drawProductTableHeader(y);
+
+    if (productRes.rows.length === 0) {
+      doc
+        .rect(pageLeft, y, contentWidth, 26)
+        .fillAndStroke(COLORS.white, COLORS.border);
+      doc
+        .fillColor(COLORS.brownText)
+        .font("Helvetica")
+        .fontSize(8.5)
+        .text("Tidak ada data penjualan produk pada periode ini.", pageLeft + 12, y + 8);
+      y += 26;
+    } else {
+      const prodRowH = 24;
+      productRes.rows.forEach((item, idx) => {
+        // Pindah halaman otomatis jika mendekati batas bawah A4
+        if (y + prodRowH > doc.page.height - 65) {
+          doc.addPage();
+          y = 40;
+          y = drawProductTableHeader(y);
+        }
+
+        const rank = idx + 1;
+        const rowBg = idx % 2 === 1 ? COLORS.zebraBg : COLORS.white;
+        doc.rect(pageLeft, y, contentWidth, prodRowH).fill(rowBg);
+        doc
+          .moveTo(pageLeft, y + prodRowH)
+          .lineTo(pageRight, y + prodRowH)
+          .strokeColor(COLORS.border)
+          .lineWidth(0.5)
+          .stroke();
+
+        // Badge bulat peringkat 1, 2, 3 seperti di Web
+        let badgeFill = COLORS.surfaceBg;
+        let badgeTextFill = COLORS.brownText;
+        if (rank === 1) {
+          badgeFill = COLORS.orange;
+          badgeTextFill = COLORS.white;
+        } else if (rank === 2) {
+          badgeFill = "#c9e6ff";
+          badgeTextFill = "#001e2f";
+        } else if (rank === 3) {
+          badgeFill = "#6ffbbe";
+          badgeTextFill = "#002113";
+        }
+
+        doc.circle(pageLeft + 23, y + 12, 8).fill(badgeFill);
+        doc
+          .fillColor(badgeTextFill)
+          .font("Helvetica-Bold")
+          .fontSize(7.5)
+          .text(String(rank), pageLeft + 10, y + 8.5, {
+            width: 26,
+            align: "center",
+          });
+
+        // Nama produk
+        doc
+          .fillColor(COLORS.navy)
+          .font("Helvetica-Bold")
+          .fontSize(8.5)
+          .text(item.productName, pageLeft + 46, y + 7.5, { width: 230 });
+
+        // Qty
+        doc
+          .fillColor(COLORS.navy)
+          .font("Helvetica")
+          .fontSize(8.5)
+          .text(`${fmtNum(item.qty)} cup`, pageLeft + 285, y + 7.5, {
+            width: 85,
+            align: "center",
+          });
+
+        // Pendapatan
+        doc
+          .fillColor(COLORS.orangeDark)
+          .font("Helvetica-Bold")
+          .fontSize(8.5)
+          .text(fmtRp(item.revenue), pageLeft + 380, y + 7.5, {
+            width: contentWidth - 392,
+            align: "right",
+          });
+
+        y += prodRowH;
+      });
+    }
+
+    // =========================================================
+    // 5. FOOTER DISCLAIMER
+    // =========================================================
+    if (y + 35 > doc.page.height - 40) {
+      doc.addPage();
+      y = 40;
+    } else {
+      y += 14;
+    }
+
+    doc
+      .fillColor(COLORS.brownText)
+      .font("Helvetica-Oblique")
+      .fontSize(8)
+      .text(
+        '* Hanya transaksi tervalidasi (tidak ditandai "Perlu Diperiksa") yang dihitung dalam laporan ini.',
+        pageLeft,
+        y
+      );
+
+      const filename = `Laporan_Penjualan_${startDate}_sd_${endDate}.pdf`;
+
+    await recordAuditLog({
+      req,
+      actor: req.user,
+      action: "EXPORT_REPORT",
+      entityType: "REPORT",
+      entityId: filename,
+      description: `${req.user.name} (${req.user.role}) mengekspor laporan PDF (${getPeriodNameIndo(period)}) untuk periode ${formatPeriodeIndo(startDate, endDate)}.`,
+    });
 
     doc.end();
   } catch (err) {
-    console.error("Export PDF error:", err);
-    return res.status(500).json({
-      status: "error",
-      message: "Gagal mengekspor laporan PDF.",
-    });
+    return sendRecapError(
+      res,
+      err,
+      "Export PDF error",
+      "Gagal mengekspor laporan PDF."
+    );
   }
 };
+
+//     doc
+//       .fontSize(16)
+//       .font("Helvetica-Bold")
+//       .text("Sun Orange Caravan — Rekapitulasi Penjualan");
+//     doc
+//       .fontSize(10)
+//       .font("Helvetica")
+//       .fillColor("#555555")
+//       .text(`Periode: ${startDate} s/d ${endDate}`);
+//     doc.moveDown(1);
+
+//     doc
+//       .fillColor("#000000")
+//       .fontSize(11)
+//       .font("Helvetica-Bold")
+//       .text("Ringkasan Utama");
+//     doc
+//       .font("Helvetica")
+//       .fontSize(10)
+//       .text(`• Total Pendapatan  : ${fmtRp(kpi.totalRevenue)}`)
+//       .text(
+//         `• Jumlah Transaksi  : ${Number(kpi.totalTransactions).toLocaleString("id-ID")} transaksi`
+//       )
+//       .text(
+//         `• Total Qty Terjual : ${Number(kpi.totalQtySold).toLocaleString("id-ID")} cup`
+//       );
+//     doc.moveDown(1);
+
+//     doc.fontSize(11).font("Helvetica-Bold").text("Per Metode Bayar");
+//     doc.font("Helvetica").fontSize(10);
+//     if (paymentRes.rows.length === 0) {
+//       doc.text("- Tidak ada data");
+//     } else {
+//       paymentRes.rows.forEach((p) => {
+//         doc.text(`• ${p.method}: ${fmtRp(p.revenue)}`);
+//       });
+//     }
+//     doc.moveDown(1);
+
+//     doc
+//       .fontSize(11)
+//       .font("Helvetica-Bold")
+//       .text("Rekap per Produk (Menu Terlaris)");
+//     doc.moveDown(0.4);
+//     doc.font("Helvetica").fontSize(10);
+//     if (productRes.rows.length === 0) {
+//       doc.text("- Tidak ada data penjualan produk");
+//     } else {
+//       productRes.rows.forEach((item, idx) => {
+//         doc.text(
+//           `${idx + 1}. ${item.productName} — ${item.qty} cup (${fmtRp(item.revenue)})`
+//         );
+//       });
+//     }
+
+//     doc.moveDown(1.5);
+//     doc
+//       .fontSize(8)
+//       .fillColor("#666666")
+//       .text(
+//         '* Hanya transaksi yang tidak ditandai "perlu diperiksa" yang dihitung.'
+//       );
+
+//     doc.end();
+//   } catch (err) {
+//     return sendRecapError(
+//       res,
+//       err,
+//       "Export PDF error",
+//       "Gagal mengekspor laporan PDF."
+//     );
+//   }
+// };
 
 module.exports = {
   getRecap,

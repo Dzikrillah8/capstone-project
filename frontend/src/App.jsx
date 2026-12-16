@@ -6,6 +6,8 @@ import SettingsPage from "./pages/settingsPage";
 import UnggahPage from "./pages/unggahPage";
 import ProtectedRoute from "./components/protectedRoute";
 import AuditLogPage from "./pages/auditLogPage";
+import TransaksiPage from "./pages/transaksiPage";
+import ResetPasswordPage from "./pages/resetPasswordPage";
 
 export default function App() {
   return (
@@ -13,6 +15,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Navigate to="/login" replace />} />
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route
           path="/dashboard"
           element={
@@ -26,6 +29,14 @@ export default function App() {
           element={
             <ProtectedRoute>
               <UnggahPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/transaksi"
+          element={
+            <ProtectedRoute>
+              <TransaksiPage />
             </ProtectedRoute>
           }
         />

@@ -202,7 +202,7 @@ const updateUserPassword = async (req, res) => {
         targetUser.password
       );
       if (!validOld) {
-        return res.status(401).json({
+        return res.status(400).json({
           status: 'fail',
           message: 'Kata sandi saat ini tidak sesuai.',
         });

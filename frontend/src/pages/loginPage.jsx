@@ -9,13 +9,18 @@ export default function LoginPage() {
   const [identifier, setIdentifier] = useState('');
   const [secret, setSecret] = useState('');
   const [showSecret, setShowSecret] = useState(false);
-  const [rememberSession, setRememberSession] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
 
   // state pesan & highlight error
   const [errorMsg, setErrorMsg] = useState('');
   const [errorField, setErrorField] = useState('');
   const [toastMessage, setToastMessage] = useState('');
+
+  // state untuk Modal Lupa Kata Sandi (Owner)
+  const [isForgotModalOpen, setIsForgotModalOpen] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [isSendingForgot, setIsSendingForgot] = useState(false);
+  const [forgotFeedback, setForgotFeedback] = useState({ type: '', text: '' });
 
   const triggerToast = (msg) => {
     setToastMessage(msg);
@@ -92,22 +97,59 @@ export default function LoginPage() {
     }
   };
 
+  const handleForgotPasswordClick = () => {
+    if (role === 'staf') {
+      triggerToast('Hubungi Owner untuk reset Kata Sandi.');
+      return;
+    }
+    setForgotEmail(identifier.trim());
+    setForgotFeedback({ type: '', text: '' });
+    setIsForgotModalOpen(true);
+  };
+
+  const handleSendResetLink = async (e) => {
+    e.preventDefault();
+    setForgotFeedback({ type: '', text: '' });
+    setIsSendingForgot(true);
+
+    try {
+      const res = await api.post('/auth/forgot-password', {
+        email: forgotEmail.trim(),
+      });
+      setForgotFeedback({
+        type: 'success',
+        text:
+          res.data?.message ||
+          'Tautan reset kata sandi telah dikirim ke email Owner Anda.',
+      });
+    } catch (err) {
+      setForgotFeedback({
+        type: 'error',
+        text:
+          err.response?.data?.message ||
+          'Gagal mengirim email reset kata sandi. Coba lagi beberapa saat.',
+      });
+    } finally {
+      setIsSendingForgot(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#f8f9ff] text-[#0b1c30] flex flex-col justify-between selection:bg-[#f97316] selection:text-white relative overflow-x-hidden">
-      {/* Ambient Background Blurs */}
+      {/* bg blur */}
       <div className="fixed inset-0 pointer-events-none -z-10">
         <div className="absolute -top-32 -left-32 w-96 h-96 rounded-full bg-[#f97316]/10 blur-3xl"></div>
         <div className="absolute top-1/2 -right-40 w-[30rem] h-[30rem] rounded-full bg-[#ffdbca]/30 blur-3xl"></div>
         <div className="absolute -bottom-24 left-1/3 w-80 h-80 rounded-full bg-[#6cf8bb]/20 blur-3xl"></div>
       </div>
 
-      {/* Main Centered Card */}
-      <main className="flex-1 min-h-screen flex items-center justify-center w-full px-4 md:px-8 py-6 relative">
+      {/* centered card */}
+      <main className="flex-1 min-h-screen flex items-center justify-center w-full px-4 py-6 relative">
         <div className="w-full max-w-xl mx-auto flex flex-col items-center justify-center">
           <div className="w-full rounded-2xl shadow-xl overflow-hidden bg-white border border-slate-200/60">
             <div className="p-6 md:p-8 flex flex-col justify-between bg-white">
               <div>
-                {/* Brand Header */}
+                {/* header */}
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-orange-50 border border-orange-200 flex items-center justify-center text-[#f97316] shadow-xs">
                     <span className="material-symbols-outlined icon-filled text-[22px]">
@@ -124,7 +166,7 @@ export default function LoginPage() {
                   </div>
                 </div>
 
-                {/* Title */}
+                {/* title */}
                 <div className="mt-6">
                   <h2 className="text-2xl md:text-[28px] text-[#0b1c30] font-bold tracking-tight">
                     Selamat Datang Kembali
@@ -132,6 +174,7 @@ export default function LoginPage() {
                 </div>
 
                 {/* Role Switcher Tabs */}
+                {/* switcher tabs */}
                 <div className="mt-6 p-1 rounded-xl bg-[#e5eeff] flex items-center gap-1">
                   <button
                     type="button"
@@ -164,7 +207,7 @@ export default function LoginPage() {
                   </button>
                 </div>
 
-                {/* Banner Pesan Error Validasi */}
+                {/* banner pesan error validasi */}
                 {errorMsg && (
                   <div
                     role="alert"
@@ -177,9 +220,9 @@ export default function LoginPage() {
                   </div>
                 )}
 
-                {/* Login Form */}
+                {/* login form */}
                 <form onSubmit={handleLoginSubmit} noValidate className="mt-6 space-y-4">
-                  {/* Identifier Field */}
+                  {/* identifier Field */}
                   <div>
                     <label
                       htmlFor="user-id"
@@ -215,7 +258,7 @@ export default function LoginPage() {
                     </div>
                   </div>
 
-                  {/* Password Field */}
+                  {/* password Field */}
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label
@@ -224,18 +267,14 @@ export default function LoginPage() {
                       >
                         {role === 'staf'
                           ? 'Password'
-                          : 'Kata Sandi Akun'}
+                          : 'Password'}
                       </label>
                       <button
                         type="button"
-                        onClick={() =>
-                          triggerToast(
-                            'Hubungi Owner untuk reset Kata Sandi.'
-                          )
-                        }
+                        onClick={handleForgotPasswordClick}
                         className="text-xs text-[#9d4300] hover:underline font-semibold"
                       >
-                        Lupa PIN / Sandi?
+                        Lupa Password?
                       </button>
                     </div>
 
@@ -272,7 +311,7 @@ export default function LoginPage() {
                     </div>
                   </div>
 
-                  {/* Submit Button */}
+                  {/* button submit */}
                   <button
                     type="submit"
                     disabled={isLoading}
@@ -281,38 +320,20 @@ export default function LoginPage() {
                     <span>{isLoading ? 'Memverifikasi...' : 'Masuk'}</span>
                   </button>
                 </form>
-
-                {/* Operational Admin Support Button */}
-                <div className="mt-6 pt-4 flex flex-col sm:flex-row items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      triggerToast(
-                        'Pusat bantuan: WhatsApp Support +62-811-9988-SUN'
-                      )
-                    }
-                    className="w-full py-2.5 px-3 rounded-lg bg-[#eff4ff] hover:bg-[#e5eeff] text-[#584237] hover:text-[#0b1c30] text-xs font-medium flex items-center justify-center gap-1.5 transition-colors"
-                  >
-                    <span className="material-symbols-outlined text-[18px] text-[#006c49]">
-                      contact_support
-                    </span>
-                    <span>Bantuan Admin Operasional</span>
-                  </button>
-                </div>
               </div>
             </div>
           </div>
         </div>
       </main>
 
-      {/* Footer */}
+      {/* footer */}
       <footer className="w-full max-w-7xl mx-auto px-4 md:px-8 py-4 flex items-center justify-center text-[#584237]">
         <p className="text-xs">
           © 2026 Sun Orange Caravan - Juice &amp; Smoothies Bar
         </p>
       </footer>
 
-      {/* Toast Notification */}
+      {/* toast notification */}
       {toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 bg-[#213145] text-[#eaf1ff] px-4 py-3 rounded-xl shadow-xl flex items-center gap-2.5 text-xs font-medium border-l-4 border-[#f97316]">
           <span className="material-symbols-outlined text-[#f97316] text-[18px]">
@@ -321,12 +342,96 @@ export default function LoginPage() {
           <span>{toastMessage}</span>
         </div>
       )}
+
+  {/* modal Lupa Password Owner (kirim tautan reset via email) */}
+      {isForgotModalOpen && (
+        <div
+          onClick={() => setIsForgotModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#213145]/60 backdrop-blur-sm p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-[400px] rounded-2xl shadow-xl overflow-hidden border border-slate-200/80"
+          >
+            <div className="p-5 border-b border-[#eff4ff] flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-lg bg-[#ffdbca] text-[#9d4300] flex items-center justify-center">
+                  <span className="material-symbols-outlined text-[18px]">
+                    mail_lock
+                  </span>
+                </span>
+                <h3 className="text-sm font-bold text-[#0b1c30]">
+                  Reset Kata Sandi Owner
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsForgotModalOpen(false)}
+                className="w-8 h-8 rounded-lg bg-[#eff4ff] flex items-center justify-center text-[#584237] hover:text-[#0b1c30]"
+              >
+                <span className="material-symbols-outlined text-[18px]">
+                  close
+                </span>
+              </button>
+            </div>
+
+            <form onSubmit={handleSendResetLink} className="p-5 space-y-4">
+              <p className="text-xs text-[#584237] leading-relaxed">
+                Masukkan alamat email <strong>Owner</strong> yang terdaftar.
+                Kami akan mengirimkan tautan untuk mengatur ulang kata sandi
+                (berlaku selama 15 menit).
+              </p>
+
+              {forgotFeedback.text && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-medium border ${
+                    forgotFeedback.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-[#006c49]'
+                      : 'bg-[#ffdad6]/70 border-rose-200 text-[#93000a]'
+                  }`}
+                >
+                  {forgotFeedback.text}
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="forgot-owner-email"
+                  className="block text-xs font-bold text-[#0b1c30] mb-1.5"
+                >
+                  Email Owner Terdaftar
+                </label>
+                <input
+                  id="forgot-owner-email"
+                  type="email"
+                  required
+                  value={forgotEmail}
+                  onChange={(e) => setForgotEmail(e.target.value)}
+                  placeholder="Contoh: owner@sunorange.id"
+                  className="w-full px-3.5 py-2.5 rounded-lg bg-[#eff4ff] focus:bg-white focus:ring-2 focus:ring-[#f97316]/30 text-sm text-[#0b1c30] outline-none transition-all"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setIsForgotModalOpen(false)}
+                  className="px-4 py-2 rounded-lg bg-[#eff4ff] hover:bg-[#dbe8ff] text-[#0b1c30] text-xs font-semibold"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSendingForgot}
+                  className="px-4 py-2 rounded-lg bg-[#f97316] hover:bg-[#9d4300] text-white text-xs font-semibold disabled:opacity-60"
+                >
+                  {isSendingForgot ? 'Mengirim...' : 'Kirim Tautan Reset'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
-
-
-
-
-
-

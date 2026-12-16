@@ -1,1 +1,0 @@
-// kartu ringkasan (omzet, total transaksi, dll)

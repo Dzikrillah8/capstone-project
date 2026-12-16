@@ -20,10 +20,12 @@ const api = axios.create({
     api.interceptors.response.use(
     (response) => response,
     (error) => {
+        const requestUrl = error.config?.url || '';
+        const isAuthOrPasswordCheck =
+        requestUrl.includes('/auth/login') || requestUrl.includes('/password');
         if (
-        error.response?.status === 401 &&
-        !error.config?.url?.includes('/auth/login')
-        ) {
+        error.response?.status === 401 && !isAuthOrPasswordCheck)
+        {
         localStorage.removeItem('accessToken');
         localStorage.removeItem('user');
         window.location.href = '/login';
