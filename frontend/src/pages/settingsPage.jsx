@@ -3,6 +3,7 @@ import Sidebar from '../components/sidebar';
 import api from '../services/api';
 import TopNavbar from '../components/topNavbar';
 
+// palet warna avatar untuk baris daftar staf
 const AVATAR_STYLES = [
     'bg-[#ffdbca] text-[#783200]',
     'bg-[#c9e6ff] text-[#004c6e]',
@@ -10,6 +11,7 @@ const AVATAR_STYLES = [
     'bg-[#dce9ff] text-[#584237]',
 ];
 
+// mengambil inisial maks 2 huruf dari nama pengguna
 function getInitials(name = '') {
     const words = name.trim().split(/\s+/);
     return (
@@ -20,6 +22,7 @@ function getInitials(name = '') {
     );
 }
 
+// aturan kata sandi: min 8 karakter dgn kombinasi huruf dan angka
 const PASSWORD_REGEX = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
 
 function evaluatePasswordStrength(pwd) {
@@ -65,17 +68,19 @@ return {
 }
 
 export default function SettingsPage() {
+    // data sesi pengguna yang login
     const [currentUser, setCurrentUser] = useState(() =>
     JSON.parse(localStorage.getItem('user') || '{}')
 );
 const isOwner = currentUser.role === 'owner';
 
+// state daftar staf & pencatian
 const [employees, setEmployees] = useState([]);
 const [isLoadingList, setIsLoadingList] = useState(false);
 const [searchQuery, setSearchQuery] = useState('');
 const [, setIsGuideOpen] = useState(false);
 
-// State edit profil & keamanan akun sendiri ('name' | 'email' | 'password' | null)
+// State edit profil & keamanan akun 
   const [activeProfileEdit, setActiveProfileEdit] = useState(null);
   const [profileForm, setProfileForm] = useState({
     name: '',
@@ -87,6 +92,7 @@ const [, setIsGuideOpen] = useState(false);
   const [profileError, setProfileError] = useState('');
   const [isSavingProfile, setIsSavingProfile] = useState(false);
 
+  // membuka form edit
   const openProfileSection = (section) => {
     setActiveProfileEdit(section);
     setProfileError('');
@@ -110,7 +116,7 @@ const [, setIsGuideOpen] = useState(false);
     password: '',
   });
 
-  // State Modal Edit staf (Khusus Owner)
+  // State Modal Edit staf 
 const [editTarget, setEditTarget] = useState(null);
 const [isSubmittingEdit, setIsSubmittingEdit] = useState(false);
 const [editError, setEditError] = useState('');
@@ -152,7 +158,7 @@ const [editForm, setEditForm] = useState({
     }, 5000);
   };
 
-  // Ambil daftar staf dari backend jika yang login adalah Owner
+  // Ambil daftar staf dari backend 
   const fetchEmployees = async () => {
     if (!isOwner) return;
     setIsLoadingList(true);
@@ -172,6 +178,7 @@ const [editForm, setEditForm] = useState({
     fetchEmployees();
   }, [isOwner]);
 
+  // membuka modal ganti kata sandi
   const openPasswordModal = (target) => {
     setPasswordTarget(target);
     setPasswordForm({
@@ -200,7 +207,7 @@ const [editForm, setEditForm] = useState({
     );
   }, [employees, searchQuery]);
 
-  // PATCH /users/:id/password
+  // menyimpan perubahan nama, email, atau password
   const handleSaveProfileSection = async (e) => {
     e.preventDefault();
     setProfileError('');
@@ -254,6 +261,7 @@ const [editForm, setEditForm] = useState({
         payload
       );
 
+      // sinkron data profil terbaru 
       const updatedUser = {
         ...currentUser,
         name: response.data.data?.name || currentUser.name,
@@ -273,7 +281,7 @@ const [editForm, setEditForm] = useState({
     }
   };
 
-  // POST /api/v1/users -> Tambah akun staf baru ke PostgreSQL
+  // menambahkan akun staf baru ke database via POST /api/v1/users
   const handleAddEmployeeSubmit = async (e) => {
     e.preventDefault();
     if (!PASSWORD_REGEX.test(newEmployee.password)) {
@@ -323,6 +331,7 @@ const [editForm, setEditForm] = useState({
   setEditError('');
 };
 
+// menyimpan perubahan data staf via PUT /users/:id
 const handleEditEmployeeSubmit = async (e) => {
   e.preventDefault();
   if (!editTarget) return;
@@ -352,7 +361,7 @@ const handleEditEmployeeSubmit = async (e) => {
   }
 };
 
-  // PATCH /api/v1/users/:id/password -> Perbarui email & kata sandi di PostgreSQL
+  // memperbarui email / atau password via PATCH /api/v1/users/:id/password
   const handlePasswordSubmit = async (e) => {
     e?.preventDefault();
     const isChangingPwd = passwordForm.newPassword.length > 0;
@@ -437,7 +446,7 @@ const handleEditEmployeeSubmit = async (e) => {
     }
   };
 
-  // DELETE /api/v1/users/:id -> Hapus akun staf dari PostgreSQL
+  // menghapus akun staf dari db via Delete /api/v1/users/:id
   const handleDeleteEmployee = async () => {
     if (!deleteTarget) return;
     setIsDeleting(true);
