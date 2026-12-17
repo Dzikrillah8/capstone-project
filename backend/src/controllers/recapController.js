@@ -416,7 +416,25 @@ const exportRecapPdf = async (req, res) => {
       buildRecapFilters(req);
     assertCanExportRecap(req, period, startDate, endDate);
 
-    const [kpiRes, productRes, paymentRes] = await Promise.all([
+    const bucketExpr =
+      period === "yearly"
+        ? `TO_CHAR(DATE_TRUNC('year', t.transaction_date), 'YYYY')`
+        : period === "monthly"
+        ? `TO_CHAR(DATE_TRUNC('month', t.transaction_date), 'Mon YYYY')`
+        : period === "weekly"
+        ? `'Mg ' || TO_CHAR(DATE_TRUNC('week', t.transaction_date), 'DD/MM')`
+        : `TO_CHAR(t.transaction_date, 'DD/MM')`;
+
+    const orderExpr =
+      period === "yearly"
+        ? `DATE_TRUNC('year', t.transaction_date)`
+        : period === "monthly"
+        ? `DATE_TRUNC('month', t.transaction_date)`
+        : period === "weekly"
+        ? `DATE_TRUNC('week', t.transaction_date)`
+        : `t.transaction_date`;
+
+    const [kpiRes, chartRes, productRes, paymentRes] = await Promise.all([
       pool.query(
         `SELECT
            COALESCE(SUM(t.total_amount), 0)::bigint AS "totalRevenue",
@@ -435,6 +453,17 @@ const exportRecapPdf = async (req, res) => {
       ),
       pool.query(
         `SELECT
+           ${bucketExpr} AS label,
+           COALESCE(SUM(t.total_amount), 0)::bigint AS revenue
+         FROM transactions t
+         JOIN transaction_uploads u ON u.id = t.upload_id
+         ${whereSql}
+         GROUP BY ${bucketExpr}, ${orderExpr}
+         ORDER BY ${orderExpr} ASC`,
+        params
+      ),
+      pool.query(
+        `SELECT
            ti.menu_name AS "productName",
            SUM(ti.qty)::int AS qty,
            SUM(ti.qty * ti.unit_price)::bigint AS revenue
@@ -449,6 +478,7 @@ const exportRecapPdf = async (req, res) => {
       pool.query(
         `SELECT
            UPPER(t.payment_method) AS method,
+           COUNT(DISTINCT t.id)::int AS "txCount",
            COALESCE(SUM(t.total_amount), 0)::bigint AS revenue
          FROM transactions t
          JOIN transaction_uploads u ON u.id = t.upload_id
@@ -586,13 +616,13 @@ const exportRecapPdf = async (req, res) => {
       },
       {
         title: "JUMLAH TRANSAKSI",
-        value: `${fmtNum(kpi.totalTransactions)} struk`,
+        value: `${fmtNum(kpi.totalTransactions)}`,
         accent: COLORS.sky,
         bg: COLORS.skySoft,
       },
       {
         title: "TOTAL QTY TERJUAL",
-        value: `${fmtNum(kpi.totalQtySold)} cup`,
+        value: `${fmtNum(kpi.totalQtySold)}`,
         accent: COLORS.orange,
         bg: COLORS.orangeSoft,
       },
@@ -621,6 +651,120 @@ const exportRecapPdf = async (req, res) => {
     });
 
     y += cardH + 18;
+
+    // =========================================================
+    // 2.5 GRAFIK TREN PENJUALAN (BAR CHART NATIVE PDFKIT)
+    // =========================================================
+    const chartSeries = chartRes.rows.map((r) => ({
+      label: r.label,
+      revenue: Number(r.revenue || 0),
+    }));
+
+    doc
+      .fillColor(COLORS.navy)
+      .font("Helvetica-Bold")
+      .fontSize(11)
+      .text(`Grafik Tren Penjualan (${getPeriodNameIndo(period)})`, pageLeft, y);
+    y += 16;
+
+    const chartBoxH = 148;
+    doc
+      .roundedRect(pageLeft, y, contentWidth, chartBoxH, 8)
+      .fillAndStroke(COLORS.white, COLORS.border);
+
+    if (chartSeries.length === 0) {
+      doc
+        .fillColor(COLORS.brownText)
+        .font("Helvetica")
+        .fontSize(8.5)
+        .text("Belum ada data grafik penjualan pada periode ini.", pageLeft, y + 66, {
+          width: contentWidth,
+          align: "center",
+        });
+    } else {
+      const plotLeft = pageLeft + 58;
+      const plotRight = pageRight - 16;
+      const plotTop = y + 18;
+      const plotBottom = y + chartBoxH - 26;
+      const plotWidth = plotRight - plotLeft;
+      const plotHeight = plotBottom - plotTop;
+
+      const maxVal = Math.max(...chartSeries.map((d) => d.revenue), 1);
+      // Bulatkan batas atas sumbu Y agar rapi
+      const niceMax = Math.ceil(maxVal / 10000) * 10000 || maxVal;
+
+      const formatShortRp = (rawVal) => {
+        const val = Number(rawVal || 0);
+        if (val >= 1_000) {
+          return `${Math.round(val / 1_000).toLocaleString("id-ID")}rb`;
+        }
+        return String(val);
+      };
+
+      // Grid horizontal & label sumbu Y (0%, 50%, 100%)
+      [0, 0.5, 1].forEach((ratio) => {
+        const gy = plotBottom - plotHeight * ratio;
+        const val = Math.round(niceMax * ratio);
+
+        doc
+          .moveTo(plotLeft, gy)
+          .lineTo(plotRight, gy)
+          .strokeColor(COLORS.border)
+          .lineWidth(0.5)
+          .stroke();
+
+        doc
+          .fillColor(COLORS.brownText)
+          .font("Helvetica")
+          .fontSize(7)
+          .text(formatShortRp(val), pageLeft + 8, gy - 4, {
+            width: 44,
+            align: "right",
+          });
+      });
+
+      // Batang (Bars) & Label Sumbu X
+      const count = chartSeries.length;
+      const slotW = plotWidth / count;
+      const barW = Math.min(28, Math.max(8, slotW * 0.55));
+      const labelStep = count > 14 ? Math.ceil(count / 10) : 1;
+
+      chartSeries.forEach((item, idx) => {
+        const barH = Math.max(2, (item.revenue / niceMax) * plotHeight);
+        const bx = plotLeft + idx * slotW + (slotW - barW) / 2;
+        const by = plotBottom - barH;
+
+        doc
+          .roundedRect(bx, by, barW, barH, 3)
+          .fill(COLORS.orange);
+
+        // Tampilkan nominal di atas batang jika jumlah bar tidak terlalu rapat
+        if (count <= 10 && item.revenue > 0) {
+          doc
+            .fillColor(COLORS.navy)
+            .font("Helvetica-Bold")
+            .fontSize(6.5)
+            .text(formatShortRp(item.revenue), bx - 8, by - 10, {
+              width: barW + 16,
+              align: "center",
+            });
+        }
+
+        // Label sumbu X
+        if (idx % labelStep === 0) {
+          doc
+            .fillColor(COLORS.brownText)
+            .font("Helvetica")
+            .fontSize(6.8)
+            .text(item.label, bx - 12, plotBottom + 6, {
+              width: barW + 24,
+              align: "center",
+            });
+        }
+      });
+    }
+
+    y += chartBoxH + 18;
 
     // =========================================================
     // 3. TABEL PER METODE BAYAR
