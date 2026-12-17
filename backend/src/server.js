@@ -38,6 +38,10 @@ app.get("/api/v1/health", (req, res) => {
   res.json({ status: "ok", message: "Backend Sun Orange Caravan aktif!" });
 });
 
+app.get("/", (req, res) => {
+  res.json({ status: "ok", message: "Sun Orange Caravan API" });
+});
+
 app.use("/api/v1/auth", authRoutes);
 app.use("/api/v1/users", userRoutes);
 app.use("/api/v1/transactions", transactionRoutes);

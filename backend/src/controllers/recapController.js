@@ -2,6 +2,8 @@ const { recordAuditLog } = require("../services/auditLogger");
 const pool = require("../config/db");
 const XLSX = require("xlsx");
 const PDFDocument = require("pdfkit");
+const path = require("path");
+const fs = require("fs");
 const AppError = require("../utils/appError");
 const { isValidDateString } = require("../utils/dateValidation");
 
@@ -528,7 +530,18 @@ const exportRecapPdf = async (req, res) => {
       `attachment; filename="Laporan_Penjualan_${startDate}_sd_${endDate}.pdf"`
     );
 
-    const doc = new PDFDocument({ margin: 40, size: "A4" });
+    const doc = new PDFDocument({ margin: 40, size: "A4", font: null });
+    const regularFontBuffer = fs.readFileSync(
+  path.join(__dirname, "../fonts/Sans-Regular.ttf")
+);
+const boldFontBuffer = fs.readFileSync(
+  path.join(__dirname, "../fonts/Sans-Bold.ttf")
+);
+    doc.registerFont("Helvetica", regularFontBuffer);
+doc.registerFont("Helvetica-Bold", boldFontBuffer);
+doc.registerFont("Helvetica-Oblique", regularFontBuffer);
+
+    doc.font("Helvetica");
     doc.pipe(res);
 
     const pageLeft = 40;
