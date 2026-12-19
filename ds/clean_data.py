@@ -11,8 +11,11 @@ Langkah:
   2. Standarkan: tanggal, harga/total, qty, nama produk, metode bayar
   3. Tandai (BUKAN dihapus): data kosong, duplikat persis, total != harga x qty
 Pakai:  python clean_data.py --raw transaksi_raw.csv --menu menu_master.csv --out .
+
+Bisa juga diimpor (notebook / skrip lain):  from clean_data import clean, buat_laporan, KOLOM
 """
 import argparse
+import os
 import re
 
 import pandas as pd
@@ -70,6 +73,20 @@ def clean(raw, menu):
     return df
 
 
+def buat_laporan(raw, df, menu):
+    """Teks laporan cleaning (isi sama dengan laporan_cleaning.md)."""
+    tak_dikenal = df["produk"].notna() & ~df["produk"].isin(menu["produk"])
+    return f"""# Laporan Cleaning
+- Baris masuk: {len(raw)} | baris keluar: {len(df)} (tidak ada yang dihapus)
+- Tanggal gagal dibaca: {int(df.tanggal.isna().sum())}
+- Produk tidak ada di menu: {int(tak_dikenal.sum())}
+- Ditandai data kosong: {int(df.flag_data_kosong.sum())}
+- Ditandai duplikat persis: {int(df.flag_duplikat_persis.sum())}
+- Ditandai total != harga x qty: {int(df.flag_total_tidak_sesuai.sum())}
+- Total baris perlu diperiksa (aturan DS): {int(df.perlu_diperiksa_ds.sum())}
+"""
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--raw", default="transaksi_raw.csv")
@@ -79,18 +96,10 @@ def main():
     raw = pd.read_csv(a.raw, dtype=str, keep_default_na=False)
     menu = pd.read_csv(a.menu)
     df = clean(raw, menu)
+    os.makedirs(a.out, exist_ok=True)
     df.to_csv(f"{a.out}/transaksi_clean.csv", index=False)
 
-    tak_dikenal = df["produk"].notna() & ~df["produk"].isin(menu["produk"])
-    lap = f"""# Laporan Cleaning
-- Baris masuk: {len(raw)} | baris keluar: {len(df)} (tidak ada yang dihapus)
-- Tanggal gagal dibaca: {int(df.tanggal.isna().sum())}
-- Produk tidak ada di menu: {int(tak_dikenal.sum())}
-- Ditandai data kosong: {int(df.flag_data_kosong.sum())}
-- Ditandai duplikat persis: {int(df.flag_duplikat_persis.sum())}
-- Ditandai total != harga x qty: {int(df.flag_total_tidak_sesuai.sum())}
-- Total baris perlu diperiksa (aturan DS): {int(df.perlu_diperiksa_ds.sum())}
-"""
+    lap = buat_laporan(raw, df, menu)
     open(f"{a.out}/laporan_cleaning.md", "w", encoding="utf-8").write(lap)
     print(lap)
 

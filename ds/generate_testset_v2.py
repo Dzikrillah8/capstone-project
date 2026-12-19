@@ -1,5 +1,11 @@
 """
-Data uji tambahan 
+Data uji tambahan v2 untuk model AE - Sun Orange Caravan (A26-CS024)
+Data SINTETIS, dibangkitkan dengan build_base() dari generate_synthetic.py (harus satu folder).
+
+Pakai:  python generate_testset_v2.py --out dataset_sintetis
+Keluaran: testset_v2_clean_labeled.csv (seed 2026, mulai 2026-11-01, 20 hari; tidak tumpang tindih dengan data training)
+Perbedaan parameter terhadap data training dijelaskan di README_dataset.md (bagian "Data uji v2").
+
 Isi (semua baris punya is_anomaly & jenis_anomali):
   harga_beda_menu   : harga selisih tipis 5-15% dari harga menu (naik/turun), total ikut konsisten
   qty_tidak_wajar   : qty 7-10 ("nanggung"), total ikut konsisten
@@ -10,8 +16,11 @@ Isi (semua baris punya is_anomaly & jenis_anomali):
 Catatan: tidak ada anomali aturan-pasti DS (kosong, duplikat persis, total salah) di set ini,
 karena fokusnya menguji model pola janggal.
 
+Perhatian: qty 'normal_tapi_aneh' (11-15) beririsan dengan qty_tidak_wajar data training (12-60).
+Itu menguji apakah model tidak hanya memakai ambang qty; ubah --qty-aneh-min bila tidak diinginkan.
 """
 import argparse
+import os
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -100,6 +109,7 @@ def main():
     a = ap.parse_args()
     df = make_testset(a.seed, datetime.strptime(a.start, "%Y-%m-%d"), a.days, a.n_harga,
                       a.n_qty, a.n_dup, a.n_normal_aneh, a.qty_aneh_min)
+    os.makedirs(a.out, exist_ok=True)
     df.to_csv(f"{a.out}/{OUT_FILE}", index=False)
     print(f"OK: {len(df)} baris, anomali {int(df.is_anomaly.sum())} ({100 * df.is_anomaly.mean():.1f}%)")
     print(df.jenis_anomali.value_counts().to_string())
