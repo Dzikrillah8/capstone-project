@@ -143,6 +143,26 @@ Sebelum memilih dua model di atas, dicoba 6 algoritma dengan fitur dan metrik ya
 
 Model supervised berbasis pohon dan jarak memberi hasil setara. Isolation Forest (tanpa label) jauh tertinggal dan tidak dapat menebak jenis anomali. Gaussian NB gagal karena mengasumsikan fitur berdistribusi normal, sedangkan fitur kami sebagian besar bernilai 0 dengan sedikit nilai ekstrem.
 
+### Evaluasi pada data uji tambahan v2 (`testset_v2_clean_labeled.csv`)
+
+Model `models/anomaly_model.pkl` (tanpa dilatih ulang) juga diuji pada data uji tambahan dari tim DS (`ds/dataset_sintetis/testset_v2_clean_labeled.csv`, 1.152 baris: 1.054 `normal`, 38 `duplikat_mirip`, 30 `harga_beda_menu`, 30 `qty_tidak_wajar`) di `notebooks/evaluasi_data_uji.ipynb` untuk menguji ketahanan terhadap pola anomali yang lebih sulit (*distribution shift*).
+
+| Ringkasan (biner & macro) | Nilai |
+|---|---|
+| Precision (anomali) | 0,573 |
+| Recall (anomali) | 0,439 |
+| F1 (anomali) | 0,497 |
+| F1-macro (4 kelas) | 0,547 |
+
+| Kelas | Precision | Recall | F1 | Support | Ringkasan temuan |
+|---|---|---|---|---|---|
+| `duplikat_mirip` | 0,926 | 0,658 | 0,769 | 38 | Paling tahan; 13 lolos memiliki jeda mendekati 5 menit (`~4,87` mnt), hanya 2 *false positive* |
+| `qty_tidak_wajar` | 0,375 | 0,600 | 0,462 | 30 | 12 lolos pada qty "nanggung" (7–10); 30 FP dari `normal_tapi_aneh` (`qty 11–15`) yang beririsan dengan data latih (`12–60`) |
+| `harga_beda_menu` | 0,000 | 0,000 | 0,000 | 30 | Selisih harga tipis (5–15%) berada di bawah ambang split pohon yang dilatih pada selisih harga lebih besar |
+| `normal` | 0,949 | 0,970 | 0,959 | 1.054 | 1.022/1.054 tepat (`30` FP ke `qty_tidak_wajar`, `2` FP ke `duplikat_mirip`) |
+
+Model sengaja **tidak dilatih ulang pada set uji v2** untuk menghindari *data leakage*. Hasil ini menjadi bukti keterbatasan model saat distribusi pola bergeser: untuk operasional nyata nanti, data latih perlu diperkaya contoh batas (selisih harga 5–15% & jeda duplikat hingga 5 menit), sementara transaksi sah berjumlah besar tetap mengandalkan verifikasi manusia lewat tombol **Bukan Anomali** di aplikasi.
+
 ---
 
 ## 5. Penanganan data tidak seimbang
@@ -448,4 +468,4 @@ ai-service/
 - [x] Saran praktis di ringkasan (berbasis aturan `build_saran()`)
 - [x] Pengujian API (bagian 12): 11/11 skenario sesuai
 - [x] Deploy di Vercel (`https://sun-orange-ai-service-ai-service.vercel.app`)
-- [ ] Uji model pada data uji tambahan dari tim DS (bila tersedia)
+- [x] Uji model pada data uji tambahan dari tim DS (`ds/dataset_sintetis/testset_v2_clean_labeled.csv`, hasil di `notebooks/evaluasi_data_uji.ipynb`)
