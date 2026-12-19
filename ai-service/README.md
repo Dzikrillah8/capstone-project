@@ -243,7 +243,7 @@ Contoh hasil:
 
 ## 9. API
 
-Base URL lokal: `http://127.0.0.1:8000` · Dokumentasi interaktif: `/docs`
+Base URL produksi (Vercel): `https://sun-orange-ai-service-ai-service.vercel.app` · Base URL lokal: `http://127.0.0.1:8000` · Dokumentasi interaktif: [`/docs`](https://sun-orange-ai-service-ai-service.vercel.app/docs)
 
 | Method | Endpoint | Fungsi |
 |---|---|---|
@@ -389,7 +389,7 @@ Buka http://127.0.0.1:8000/docs untuk mencoba endpoint lewat Swagger UI.
 
 ## 12. Pengujian API
 
-Endpoint diuji lewat `/docs` (Swagger UI) pada 9 Desember 2026, dengan model Random Forest dan Gemini `gemini-3.5-flash-lite`.
+Endpoint diuji lewat `/docs` (Swagger UI) pada 9 Desember 2026, dengan model Random Forest dan Gemini `gemini-3.5-flash-lite`. Seluruh endpoint utama (`GET /health`, `POST /detect-anomaly`, dan `POST /summary`) juga telah diverifikasi ulang pada deployment produksi Vercel pada 18 Desember 2026 dan seluruhnya lulus (`200 OK`, model `random_forest`).
 
 | No | Endpoint | Skenario | Hasil yang diharapkan | Hasil |
 |---|---|---|---|---|
@@ -447,5 +447,5 @@ ai-service/
 - [x] Prompt terstruktur (format Indonesia + few-shot)
 - [x] Saran praktis di ringkasan (berbasis aturan `build_saran()`)
 - [x] Pengujian API (bagian 12): 11/11 skenario sesuai
-- [ ] Deploy (Render / Railway / Hugging Face Spaces)
+- [x] Deploy di Vercel (`https://sun-orange-ai-service-ai-service.vercel.app`)
 - [ ] Uji model pada data uji tambahan dari tim DS (bila tersedia)
