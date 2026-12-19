@@ -203,12 +203,23 @@ Dashboard menampilkan 2–3 kalimat ringkasan penjualan yang mudah dipahami pemi
 **Prompt terstruktur** (lihat `app/summary.py`):
 
 1. **Format angka di kode, bukan oleh AI.** Sebelum masuk prompt, angka dan tanggal diubah ke gaya Indonesia: `52000000` → `Rp52.000.000`, `1100` → `1.100`, `46.0` → `46%`, dan `2026-08-01 s/d 2026-08-31` → `1–31 Agustus 2026`. Metode bayar diurutkan dari persentase terbesar.
-2. **Template dengan aturan tetap:** 2–3 kalimat, nada ramah dan sopan (sapaan "Kak"), salin angka persis tanpa menghitung ulang, sebutkan data perlu diperiksa (atau katakan semua aman bila 0), tanpa Markdown dan emoji.
+2. **Template dengan aturan tetap:** 3–4 kalimat, nada ramah dan sopan (sapaan "Kak"), salin angka persis tanpa menghitung ulang, sebutkan data perlu diperiksa (atau katakan semua aman bila 0), tidak menyimpulkan tren atau penyebab, tanpa Markdown dan emoji.
 3. **Few-shot:** dua contoh data + ringkasan (periode satu minggu dengan 3 data perlu diperiksa, dan satu hari tanpa data bermasalah), agar gaya bahasa dan susunan kalimat konsisten.
+4. **Saran praktis berbasis aturan:** kalimat terakhir berisi satu saran. Saran **tidak dikarang Gemini**, tetapi dipilih fungsi `build_saran()` dari data yang dikirim, lalu Gemini hanya merangkainya menjadi kalimat:
+
+   | Kondisi data | Bahan saran |
+   |---|---|
+   | Ada menu terlaris | Pastikan stok bahan menu tersebut selalu cukup |
+   | QRIS ≥ 50% | Pastikan kode QRIS dan koneksi internet di kasir lancar |
+   | Tunai ≥ 50% | Siapkan uang kembalian yang cukup |
+   | Transfer ≥ 50% | Cek mutasi rekening secara rutin |
+   | Jumlah transaksi 0 | Unggah data transaksi kasir |
+
+   Dengan cara ini saran selalu nyambung ke angka yang ada dan tidak mengarang informasi baru (misalnya "penjualan naik"). Format respons API tidak berubah, sehingga backend tidak perlu disesuaikan.
 
 Contoh hasil:
 
-> Selama 1–31 Agustus 2026, penjualan mencapai Rp52.000.000 dari 1.100 transaksi, dengan Pure Local sebagai menu terlaris. Pembayaran paling banyak lewat QRIS (46%), disusul Tunai (42%) dan Transfer (12%). Ada 12 data yang perlu diperiksa, Kak, sebaiknya dicek sebelum laporan dikirim.
+> Selama 1–31 Agustus 2026, penjualan mencapai Rp52.000.000 dari 1.100 transaksi, dengan Pure Local sebagai menu terlaris. Pembayaran paling banyak lewat QRIS (46%), disusul Tunai (42%) dan Transfer (12%). Ada 12 data yang perlu diperiksa, Kak, sebaiknya dicek sebelum laporan dikirim. Ke depannya, pastikan stok bahan Pure Local selalu cukup karena paling banyak dipesan.
 
 > Contoh di atas adalah gambaran format yang diharapkan. Hasil sebenarnya dari Gemini dapat sedikit berbeda susunan kalimatnya, tetapi angkanya selalu sama dengan data yang dikirim.
 
@@ -232,7 +243,7 @@ Contoh hasil:
 
 ## 9. API
 
-Base URL lokal: `http://127.0.0.1:8000` · Dokumentasi interaktif: `/docs`
+Base URL produksi (Vercel): `https://sun-orange-ai-service-ai-service.vercel.app` · Base URL lokal: `http://127.0.0.1:8000` · Dokumentasi interaktif: [`/docs`](https://sun-orange-ai-service-ai-service.vercel.app/docs)
 
 | Method | Endpoint | Fungsi |
 |---|---|---|
@@ -378,7 +389,7 @@ Buka http://127.0.0.1:8000/docs untuk mencoba endpoint lewat Swagger UI.
 
 ## 12. Pengujian API
 
-Endpoint diuji lewat `/docs` (Swagger UI) pada 9 Desember 2026, dengan model Random Forest dan Gemini `gemini-3.5-flash-lite`.
+Endpoint diuji lewat `/docs` (Swagger UI) pada 9 Desember 2026, dengan model Random Forest dan Gemini `gemini-3.5-flash-lite`. Seluruh endpoint utama (`GET /health`, `POST /detect-anomaly`, dan `POST /summary`) juga telah diverifikasi ulang pada deployment produksi Vercel pada 18 Desember 2026 dan seluruhnya lulus (`200 OK`, model `random_forest`).
 
 | No | Endpoint | Skenario | Hasil yang diharapkan | Hasil |
 |---|---|---|---|---|
@@ -431,9 +442,10 @@ ai-service/
 - [x] Eksperimen & perbandingan model di notebook
 - [x] Isi tabel hasil & alasan pemilihan model
 - [x] Sambungkan `app/model.py` ke `models/anomaly_model.pkl`
-- [ ] Commit `models/anomaly_model.pkl` versi final
+- [x] Commit `models/anomaly_model.pkl` versi final
 - [x] Uji `/summary` dengan API key Gemini
 - [x] Prompt terstruktur (format Indonesia + few-shot)
+- [x] Saran praktis di ringkasan (berbasis aturan `build_saran()`)
 - [x] Pengujian API (bagian 12): 11/11 skenario sesuai
-- [ ] Deploy (Render / Railway / Hugging Face Spaces)
+- [x] Deploy di Vercel (`https://sun-orange-ai-service-ai-service.vercel.app`)
 - [ ] Uji model pada data uji tambahan dari tim DS (bila tersedia)

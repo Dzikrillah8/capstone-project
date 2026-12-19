@@ -1,6 +1,7 @@
 """Ringkasan naratif pakai Gemini.
 
 Angka dihitung sistem (backend), Gemini HANYA menyusun kalimat.
+Saran juga dipilih dengan aturan di build_saran(), bukan dikarang Gemini.
 Semua angka dan tanggal diformat ke gaya Indonesia di sini, sebelum masuk prompt,
 supaya Gemini tinggal menyalin angka yang sudah rapi.
 """
@@ -75,15 +76,53 @@ def format_metode_bayar(rekap: dict) -> str:
     return ", ".join(f"{metode} {format_persen(p)}" for metode, p in urut)
 
 
+# ---------- Bahan saran (ditentukan aturan, bukan dikarang Gemini) ----------
+BATAS_DOMINAN = 50  # persen; metode bayar dianggap dominan bila >= angka ini
+
+
+def build_saran(data: SummaryRequest) -> str:
+    """Menyusun bahan saran praktis dari data yang ada.
+
+    Saran dipilih dengan aturan sederhana supaya selalu berdasar data:
+    - Belum ada transaksi -> minta unggah data.
+    - Ada menu terlaris -> jaga stok bahan menu itu.
+    - Satu metode bayar >= 50% -> siapkan sarana pembayaran itu.
+    Gemini hanya merangkai bahan ini menjadi satu kalimat.
+    """
+    if data.jumlah_transaksi <= 0:
+        return "unggah data transaksi kasir agar ringkasan bisa dibuat"
+
+    saran = []
+    menu = (data.menu_terlaris or "").strip()
+    if menu and menu.lower() != "belum ada penjualan":
+        saran.append(f"pastikan stok bahan {menu} selalu cukup karena paling banyak dipesan")
+
+    if data.rekap_metode_bayar:
+        metode, persen = max(data.rekap_metode_bayar.items(), key=lambda x: x[1])
+        if persen >= BATAS_DOMINAN:
+            m = metode.strip().lower()
+            if m == "qris":
+                saran.append("pastikan kode QRIS dan koneksi internet di kasir lancar")
+            elif m == "tunai":
+                saran.append("siapkan uang kembalian yang cukup")
+            elif m == "transfer":
+                saran.append("cek mutasi rekening secara rutin agar transfer cepat terkonfirmasi")
+
+    return "; ".join(saran) if saran else "-"
+
+
 # ---------- Prompt (template + few-shot) ----------
 PROMPT_TEMPLATE = """Kamu adalah asisten yang menulis ringkasan penjualan untuk pemilik
 Sun Orange Caravan, usaha jus dan smoothies di Surabaya.
 
 Aturan:
-- Tulis 2-3 kalimat dalam bahasa Indonesia yang ramah, sopan, dan mudah dipahami.
+- Tulis 3-4 kalimat dalam bahasa Indonesia yang ramah, sopan, dan mudah dipahami.
 - Sapa pemilik dengan "Kak" atau tanpa sapaan. Jangan memakai "Bos" atau tanda seru berlebihan.
 - Salin angka PERSIS seperti tertulis di data. Jangan menghitung, membulatkan, atau menambah angka baru.
 - Bila ada data perlu diperiksa, sebutkan jumlahnya dan sarankan untuk dicek. Bila 0, katakan semua data aman.
+- Akhiri dengan SATU kalimat saran yang diambil dari "Bahan saran". Boleh menggabungkan dua bahan
+  dalam satu kalimat. Jangan menambah saran lain di luar bahan. Bila bahan saran "-", lewati kalimat saran.
+- Jangan menyimpulkan tren, penyebab, atau perbandingan dengan periode lain.
 - Jangan memakai format Markdown, daftar, atau emoji.
 
 Contoh 1
@@ -94,8 +133,9 @@ Jumlah transaksi: 268
 Menu terlaris: Mango Sky
 Metode pembayaran: QRIS 51%, Tunai 39%, Transfer 10%
 Data perlu diperiksa: 3
+Bahan saran: pastikan stok bahan Mango Sky selalu cukup karena paling banyak dipesan; pastikan kode QRIS dan koneksi internet di kasir lancar
 Ringkasan:
-Selama 1–7 September 2026, penjualan mencapai Rp12.450.000 dari 268 transaksi, dengan Mango Sky sebagai menu terlaris. Pembayaran paling banyak lewat QRIS (51%), disusul Tunai (39%) dan Transfer (10%). Ada 3 data yang perlu diperiksa, Kak, sebaiknya dicek sebelum laporan dikirim.
+Selama 1–7 September 2026, penjualan mencapai Rp12.450.000 dari 268 transaksi, dengan Mango Sky sebagai menu terlaris. Pembayaran paling banyak lewat QRIS (51%), disusul Tunai (39%) dan Transfer (10%). Ada 3 data yang perlu diperiksa, Kak, sebaiknya dicek sebelum laporan dikirim. Ke depannya, pastikan stok bahan Mango Sky selalu cukup dan koneksi QRIS di kasir tetap lancar.
 
 Contoh 2
 Data:
@@ -105,8 +145,9 @@ Jumlah transaksi: 41
 Menu terlaris: Pure Local
 Metode pembayaran: Tunai 56%, QRIS 44%
 Data perlu diperiksa: 0
+Bahan saran: pastikan stok bahan Pure Local selalu cukup karena paling banyak dipesan; siapkan uang kembalian yang cukup
 Ringkasan:
-Pada 14 Oktober 2026, penjualan tercatat Rp1.875.000 dari 41 transaksi, dan Pure Local paling banyak dipesan. Sebagian besar pembeli membayar Tunai (56%), sisanya QRIS (44%). Semua data aman, tidak ada yang perlu diperiksa.
+Pada 14 Oktober 2026, penjualan tercatat Rp1.875.000 dari 41 transaksi, dan Pure Local paling banyak dipesan. Sebagian besar pembeli membayar Tunai (56%), sisanya QRIS (44%). Semua data aman, tidak ada yang perlu diperiksa. Sebaiknya siapkan uang kembalian yang cukup dan jaga stok bahan Pure Local, Kak.
 
 Sekarang tulis ringkasan untuk data berikut.
 Data:
@@ -116,6 +157,7 @@ Jumlah transaksi: {jumlah_transaksi}
 Menu terlaris: {menu_terlaris}
 Metode pembayaran: {metode_bayar}
 Data perlu diperiksa: {data_diperiksa}
+Bahan saran: {saran}
 Ringkasan:
 """
 
@@ -128,6 +170,7 @@ def build_prompt(data: SummaryRequest) -> str:
         menu_terlaris=data.menu_terlaris,
         metode_bayar=format_metode_bayar(data.rekap_metode_bayar),
         data_diperiksa=format_angka(data.jumlah_data_perlu_diperiksa),
+        saran=build_saran(data),
     )
 
 
