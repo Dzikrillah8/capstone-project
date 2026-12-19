@@ -289,12 +289,15 @@ const updateUserPassword = async (req, res) => {
 
 const deleteEmployee = async (req, res) => {
   const { id } = req.params;
+  const actorName = req.user?.name || 'Owner';
+
   try {
     const result = await pool.query(
       `DELETE FROM users WHERE id = $1 AND role = 'staf'
        RETURNING id, name, username, email, shift_role AS "shiftRole"`,
       [id]
     );
+
     if (result.rowCount === 0) {
       return res
         .status(404)
@@ -303,6 +306,7 @@ const deleteEmployee = async (req, res) => {
 
     const deletedUser = result.rows[0];
 
+    try {
     await recordAuditLog({
       req,
       action: 'DELETE_USER',
@@ -321,6 +325,9 @@ const deleteEmployee = async (req, res) => {
         deleted_at: new Date().toISOString(),
       },
     });
+    } catch (auditErr) {
+      console.error('Audit log error on deleteEmployee:', auditErr);
+    }
 
     return res.status(200).json({
       status: 'success',
@@ -328,6 +335,21 @@ const deleteEmployee = async (req, res) => {
     });
   } catch (err) {
     console.error('Delete employee error:', err);
+
+    if (err?.code === '22P02') {
+      return res
+        .status(400)
+        .json({ status: 'fail', message: 'Format ID akun staf tidak valid.' });
+    }
+
+    if (err?.code === '23503') {
+      return res.status(409).json({
+        status: 'fail',
+        message:
+          'Akun staf tidak dapat dihapus karena masih terhubung dengan data operasional.',
+      });
+    }
+    
     return res
       .status(500)
       .json({ status: 'error', message: 'Gagal menghapus akun staf.' });

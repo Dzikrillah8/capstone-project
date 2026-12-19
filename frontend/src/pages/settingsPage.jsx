@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import Sidebar from '../components/sidebar';
 import api from '../services/api';
 import TopNavbar from '../components/topNavbar';
@@ -149,14 +149,27 @@ const [editForm, setEditForm] = useState({
   const [isDeleting, setIsDeleting] = useState(false);
 
   // State Toast Notifikasi
-  const [toastMessage, setToastMessage] = useState('');
+  // State Toast Notifikasi: { type: 'success' | 'error', message: string } | null
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
 
-  const showToast = (msg) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage('');
+  const showToast = (message, type = 'success') => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setToast({ type, message });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
     }, 5000);
   };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   // Ambil daftar staf dari backend 
   const fetchEmployees = async () => {
@@ -448,19 +461,22 @@ const handleEditEmployeeSubmit = async (e) => {
 
   // menghapus akun staf dari db via Delete /api/v1/users/:id
   const handleDeleteEmployee = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || isDeleting) return;
+    const { id, name } = deleteTarget;
+
     setIsDeleting(true);
     try {
-      await api.delete(`/users/${deleteTarget.id}`);
-      setEmployees((prev) => prev.filter((emp) => emp.id !== deleteTarget.id));
-      showToast(`Akun ${deleteTarget.name} berhasil dihapus.`);
-      setDeleteTarget(null);
+      await api.delete(`/users/${id}`);
+      setEmployees((prev) => prev.filter((emp) => emp.id !== id));
+      showToast(`Akun ${name} berhasil dihapus.`, 'success');
     } catch (err) {
       showToast(
-        err.response?.data?.message || 'Gagal menghapus akun staf.'
+        err.response?.data?.message || 'Gagal menghapus akun staf.',
+        'error'
       );
     } finally {
       setIsDeleting(false);
+      setDeleteTarget(null);
     }
   };
 
@@ -1500,7 +1516,7 @@ const handleEditEmployeeSubmit = async (e) => {
       {/* MODAL KONFIRMASI HAPUS AKUN */}
       {deleteTarget && (
         <div
-          onClick={() => setDeleteTarget(null)}
+          onClick={() => !isDeleting && setDeleteTarget(null)}
           role="dialog"
           aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b1c30]/40 backdrop-blur-xs p-4"
@@ -1525,6 +1541,7 @@ const handleEditEmployeeSubmit = async (e) => {
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
+                disabled={isDeleting}
                 onClick={() => setDeleteTarget(null)}
                 className="px-4 py-2 rounded-lg border border-[#e0c0b1]/60 text-xs font-medium text-[#0b1c30] hover:bg-[#eff4ff]"
               >
@@ -1544,12 +1561,20 @@ const handleEditEmployeeSubmit = async (e) => {
       )}
 
       {/* TOAST NOTIFICATION */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl bg-[#213145] text-[#eaf1ff] shadow-lg transition-all">
-          <span className="material-symbols-outlined text-[#4edea3] text-[20px]">
-            check_circle
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-xl bg-[#213145] text-[#eaf1ff] shadow-lg transition-all"
+        >
+          <span
+            className={`material-symbols-outlined text-[20px] ${
+              toast.type === 'error' ? 'text-[#ffb4ab]' : 'text-[#4edea3]'
+            }`}
+          >
+            {toast.type === 'error' ? 'error' : 'check_circle'}
           </span>
-          <span className="text-sm font-medium">{toastMessage}</span>
+          <span className="text-sm font-medium">{toast.message}</span>
         </div>
       )}
     </div>
