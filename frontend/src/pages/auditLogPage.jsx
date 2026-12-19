@@ -24,6 +24,10 @@ const ACTION_BADGES = {
     label: "Hapus Berkas",
     style: "bg-[#ffdad6] text-[#93000a]",
   },
+  DELETE_USER: {
+    label: "Hapus Akun",
+    style: "bg-[#ffdad6] text-[#93000a]",
+  },
   CREATE_USER: {
     label: "Buat Akun",
     style: "bg-teal-100 text-teal-900",

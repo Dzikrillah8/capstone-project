@@ -1,12 +1,27 @@
 const pool = require("../config/db");
 const { generateSalesSummaryText } = require("../services/aiClient");
 
+const VALID_TX_FILTER = "t.is_anomaly = FALSE AND t.status = 'sukses'";
+const VALID_TX2_FILTER = "t2.is_anomaly = FALSE AND t2.status = 'sukses'";
+
+function appendAndWhere(baseWhere, extraCondition) {
+  if (!baseWhere) return `WHERE ${extraCondition}`;
+  return `${baseWhere} AND ${extraCondition}`;
+}
+
 async function computeDashboardMetrics(user) {
   const isOwner = user.role === "owner";
   const userFilter = isOwner ? "" : "WHERE u.uploaded_by = $1";
+  const userFilter2 = isOwner ? "" : "WHERE u2.uploaded_by = $1";
   const params = isOwner ? [] : [user.id];
 
-  // 1. KPI Agregat + Rentang Tanggal (periode)
+  // 1. KPI Agregat + Rentang Tanggal (periode) — hanya transaksi sukses & non-anomali
+  const kpiWhere = appendAndWhere(userFilter, VALID_TX_FILTER);
+  const qtySubqueryWhere = appendAndWhere(
+    userFilter2,
+    `${VALID_TX2_FILTER} AND t2.transaction_date IS NOT NULL`
+  );
+
   const kpiQuery = await pool.query(
     `SELECT
        COALESCE(SUM(t.total_amount), 0)::bigint AS "totalRevenue",
@@ -16,14 +31,19 @@ async function computeDashboardMetrics(user) {
          FROM transaction_items ti
          JOIN transactions t2 ON t2.id = ti.transaction_id
          JOIN transaction_uploads u2 ON u2.id = t2.upload_id
-         ${isOwner ? "" : "WHERE u2.uploaded_by = $1"}
+         ${qtySubqueryWhere}
        ), 0)::int AS "totalQtySold",
-       COUNT(DISTINCT t.id) FILTER (WHERE t.is_anomaly = TRUE)::int AS "anomalyCount",
+       (
+         SELECT COUNT(DISTINCT t3.id)::int
+         FROM transactions t3
+         JOIN transaction_uploads u3 ON u3.id = t3.upload_id
+         ${isOwner ? "WHERE t3.is_anomaly = TRUE" : "WHERE u3.uploaded_by = $1 AND t3.is_anomaly = TRUE"}
+       ) AS "anomalyCount",
        MIN(t.transaction_date)::text AS "minDate",
        MAX(t.transaction_date)::text AS "maxDate"
      FROM transactions t
      JOIN transaction_uploads u ON u.id = t.upload_id
-     ${userFilter}`,
+     ${kpiWhere}`,
     params
   );
 
@@ -42,13 +62,14 @@ async function computeDashboardMetrics(user) {
         : `${row.minDate} s/d ${row.maxDate}`;
   }
 
-  // 2. Menu terlaris berdasarkan total qty terjual
+  // 2. Menu terlaris berdasarkan total qty terjual (transaksi valid saja)
+  const topMenuWhere = appendAndWhere(userFilter, VALID_TX_FILTER);
   const topMenuRes = await pool.query(
     `SELECT ti.menu_name AS "menuName", SUM(ti.qty)::int AS qty
      FROM transaction_items ti
      JOIN transactions t ON t.id = ti.transaction_id
      JOIN transaction_uploads u ON u.id = t.upload_id
-     ${userFilter}
+     ${topMenuWhere}
      GROUP BY ti.menu_name
      ORDER BY qty DESC
      LIMIT 1`,
@@ -56,12 +77,13 @@ async function computeDashboardMetrics(user) {
   );
   const menuTerlaris = topMenuRes.rows[0]?.menuName || "Belum ada penjualan";
 
-  // 3. Persentase metode pembayaran (misal: { QRIS: 68.0, Tunai: 32.0 })
+  // 3. Persentase metode pembayaran (transaksi valid saja)
+  const paymentWhere = appendAndWhere(userFilter, VALID_TX_FILTER);
   const paymentRes = await pool.query(
     `SELECT t.payment_method AS method, COUNT(*)::int AS cnt
      FROM transactions t
      JOIN transaction_uploads u ON u.id = t.upload_id
-     ${userFilter}
+     ${paymentWhere}
      GROUP BY t.payment_method`,
     params
   );
@@ -79,14 +101,19 @@ async function computeDashboardMetrics(user) {
     }
   }
 
-  // 4. Breakdown anomali file unggahan terakhir
+  // 4. Breakdown anomali file unggahan terakhir (sumber diseragamkan)
   const latestUploadRes = await pool.query(
     `SELECT
        u.id,
        u.file_name AS "fileName",
        u.total_transactions AS "totalRows",
-       u.anomaly_count AS "totalAnomalies",
-       u.duplicate_count AS "duplicateCount"
+       u.anomaly_count AS "uploadAnomalyCount",
+       u.duplicate_count AS "uploadDuplicateCount",
+       CASE
+         WHEN u.anomaly_details IS NOT NULL AND jsonb_typeof(u.anomaly_details) = 'array'
+         THEN jsonb_array_length(u.anomaly_details)::int
+         ELSE 0
+       END AS "validationErrorCount"
      FROM transaction_uploads u
      ${userFilter}
      ORDER BY u.created_at DESC
@@ -99,6 +126,7 @@ async function computeDashboardMetrics(user) {
     fileName: null,
     totalAnomalies: 0,
     totalRows: 0,
+    validationErrorCount: 0,
     duplicateCount: 0,
     emptyDataCount: 0,
     mismatchTotalCount: 0,
@@ -109,30 +137,65 @@ async function computeDashboardMetrics(user) {
     const latest = latestUploadRes.rows[0];
     const typeCountsRes = await pool.query(
       `SELECT
-         COUNT(*) FILTER (WHERE anomaly_type ILIKE '%kosong%' OR anomaly_type ILIKE '%empty%')::int AS "emptyDataCount",
-         COUNT(*) FILTER (WHERE anomaly_type ILIKE '%tidak cocok%' OR anomaly_type ILIKE '%mismatch%')::int AS "mismatchTotalCount",
          COUNT(*) FILTER (
-           WHERE is_anomaly = TRUE
-             AND (anomaly_type IS NULL OR (
-               anomaly_type NOT ILIKE '%kosong%'
-               AND anomaly_type NOT ILIKE '%empty%'
-               AND anomaly_type NOT ILIKE '%tidak cocok%'
-               AND anomaly_type NOT ILIKE '%mismatch%'
-               AND anomaly_type NOT ILIKE '%duplikat%'
-             ))
+           WHERE anomaly_type ILIKE '%duplikat persis%'
+              OR anomaly_type ILIKE '%duplicate_exact%'
+              OR anomaly_type = 'Duplikat persis'
+         )::int AS "duplicateCount",
+         COUNT(*) FILTER (
+           WHERE anomaly_type ILIKE '%kosong%'
+              OR anomaly_type ILIKE '%empty%'
+         )::int AS "emptyDataCount",
+         COUNT(*) FILTER (
+           WHERE anomaly_type ILIKE '%tidak cocok%'
+              OR anomaly_type ILIKE '%mismatch%'
+              OR anomaly_type ILIKE '%selisih%'
+         )::int AS "mismatchTotalCount",
+         COUNT(*) FILTER (
+           WHERE anomaly_type NOT ILIKE '%duplikat persis%'
+             AND anomaly_type NOT ILIKE '%duplicate_exact%'
+             AND COALESCE(anomaly_type, '') <> 'Duplikat persis'
+             AND anomaly_type NOT ILIKE '%kosong%'
+             AND anomaly_type NOT ILIKE '%empty%'
+             AND anomaly_type NOT ILIKE '%tidak cocok%'
+             AND anomaly_type NOT ILIKE '%mismatch%'
+             AND anomaly_type NOT ILIKE '%selisih%'
          )::int AS "aiPatternCount"
        FROM transactions
        WHERE upload_id = $1 AND is_anomaly = TRUE`,
       [latest.id]
     );
 
+    const counts = typeCountsRes.rows[0] || {};
+    const validationErrorCount = Number(latest.validationErrorCount || 0);
+    const emptyDataCount = Number(counts.emptyDataCount || 0);
+    const mismatchTotalCount = Number(counts.mismatchTotalCount || 0);
+    const aiPatternCount = Number(counts.aiPatternCount || 0);
+
+    // Prioritaskan hitungan transaksi duplikat persis; fallback ke u.duplicate_count jika belum ada di transactions
+    const txDuplicateCount = Number(counts.duplicateCount || 0);
+    const duplicateCount =
+      txDuplicateCount > 0
+        ? txDuplicateCount
+        : Number(latest.uploadDuplicateCount || 0);
+
+    const breakdownSum =
+      validationErrorCount +
+      emptyDataCount +
+      mismatchTotalCount +
+      duplicateCount +
+      aiPatternCount;
+
     latestAnomalyBreakdown = {
       uploadId: latest.id,
       fileName: latest.fileName,
-      totalAnomalies: Number(latest.totalAnomalies || 0),
+      totalAnomalies: breakdownSum,
       totalRows: Number(latest.totalRows || 0),
-      duplicateCount: Number(latest.duplicateCount || 0),
-      ...typeCountsRes.rows[0],
+      validationErrorCount,
+      duplicateCount,
+      emptyDataCount,
+      mismatchTotalCount,
+      aiPatternCount,
     };
   }
 
